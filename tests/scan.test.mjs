@@ -33,3 +33,18 @@ await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD
 assert.deepEqual(cleanDraft({ date: 'Dec 6', course: ' Pebble  Beach ', par: '+13', rating: '72.15', slope: '1300', score: '85 ' }),
   { date: '', course: 'Pebble Beach', tee: '', par: '', rating: '', slope: '', score: '85', note: '' });
 console.log('all scan tests passed');
+
+// Free path: Workers AI binding (no Anthropic key)
+let aiCall;
+const aiEnv = (reply) => ({ APP_PIN: '1', AI: { run: async (model, input) => { aiCall = { model, input }; if (reply instanceof Error) throw reply; return reply; } } });
+let r = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD', mediaType: 'image/png' }),
+  aiEnv({ response: 'Here you go:\n{"date":"2026-12-06","course":"Mile Square","tee":"","par":"72","rating":"69.8","slope":"119","score":"88","note":""}' }))).json();
+assert.equal(r.draft.score, '88'); assert.equal(r.draft.rating, '69.8');
+assert.equal(aiCall.model, '@cf/meta/llama-3.2-11b-vision-instruct');
+assert.equal(aiCall.input.image, 'data:image/png;base64,QUJD');
+r = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), aiEnv({ response: { course: 'X', score: '90' } }))).json();
+assert.equal(r.draft.course, 'X');
+await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), aiEnv({ response: 'I cannot see a scorecard.' })), { status: 422 });
+await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), aiEnv(new Error("5016: Prior to using this model, you must submit the prompt 'agree'"))), (e) => e.status === 503 && /agree/.test(e.message));
+await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), { APP_PIN: '1' }), { status: 503 });
+console.log('workers ai tests passed');

@@ -47,9 +47,12 @@
 ## Imports (checked 2026-12)
 
 - **Works:** manual entry, CSV file (`rounds-template.csv`; headers matched loosely, US dates OK), and
-  **screenshots**: `worker/src/scan.js` sends the picture to Claude (`claude-opus-5-5`, JSON-schema output)
-  and returns a draft that fills the Post (or challenge score) form. Rating/slope/par that aren't on the
-  screenshot come from earlier rounds at that course. Needs the `ANTHROPIC_API_KEY` Worker secret.
+  **screenshots**: `worker/src/scan.js` reads the picture and returns a draft that fills the Post (or
+  challenge score) form. Reader: free Cloudflare Workers AI (`@cf/meta/llama-3.2-11b-vision-instruct`,
+  `[ai]` binding, 10,000 free neurons/day, about 25 per screenshot) by default, or Claude (`claude-opus-5-5`)
+  when the optional `ANTHROPIC_API_KEY` secret is set. One-time step for the free model: Cloudflare
+  dashboard → AI → Workers AI → Playground → llama-3.2-11b-vision-instruct → send `agree` (Meta licence).
+  Rating/slope/par that aren't on the screenshot come from earlier rounds at that course.
 - **iPhone Shortcut** (iOS can't put a web app in the Share menu): Share → Golf Buddies posts the image to
   `/api/inbox` with the PIN and player name; it waits in the `drafts` table and shows at the top of Post
   ("From your Shortcut") for that player to Review or Discard. Setup steps are in the app (Post tab).
@@ -58,6 +61,7 @@
 
 ## Decisions and preferences
 
+- 2026-12-10: free Workers AI is the default reader; Claude only if an Anthropic key is added (Mason asked for a free option).
 - 2026-12-10: Mason chose screenshot import (Claude reads it) + iPhone Shortcut over text-only sharing. Everyone uses iPhones, so no Android share target.
 - 2026-12-10: shared group PIN + pick your profile (Mason chose this over per-player accounts).
 - 2026-12-10: challenge rounds are saved as normal rounds with `challenge_id`; the Worker leaves them

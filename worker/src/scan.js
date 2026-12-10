@@ -7,11 +7,17 @@
 //   DELETE /api/inbox/:id      {pin}                                   -> {ok}
 //
 // image is base64 (no data: prefix), JPEG/PNG/WebP/GIF, under ~5 MB. Nothing is saved as a round here:
-// the player always checks the numbers in the Post form first. Needs the Worker secret ANTHROPIC_API_KEY.
-// Uses the Messages API over plain fetch (the Worker has no npm dependencies by design).
+// the player always checks the numbers in the Post form first.
+//
+// Who reads the picture:
+//   1. Claude, if the Worker secret ANTHROPIC_API_KEY is set (most accurate, ~1–2¢ per screenshot).
+//      Messages API over plain fetch (the Worker has no npm dependencies by design).
+//   2. Otherwise Cloudflare Workers AI (free daily allowance), via the [ai] binding in wrangler.toml,
+//      model @cf/meta/llama-3.2-11b-vision-instruct. Its Meta licence must be accepted once (APP.md).
 import { fail, json, readBody, checkPin, norm, keyOf, now } from './lib.js';
 
 const MODEL = 'claude-opus-5-5';
+const CF_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_B64 = 6_800_000; // ≈ 5 MB of image
 const FIELDS = ['date', 'course', 'tee', 'par', 'rating', 'slope', 'score', 'note'];
@@ -60,11 +66,12 @@ export async function scanRoute(m, path, request, env) {
 }
 
 async function readScorecard(env, body) {
-  if (!env.ANTHROPIC_API_KEY) fail(503, 'Screenshot reading isn’t set up yet (the server needs an Anthropic API key).');
+  if (!env.ANTHROPIC_API_KEY && !env.AI) fail(503, 'Screenshot reading isn’t set up yet on the server.');
   const image = String(body.image || '').replace(/^data:[^,]+,/, '').replace(/\s+/g, '');
   const mediaType = MEDIA.includes(body.mediaType) ? body.mediaType : 'image/jpeg';
   if (!image) fail(400, 'No picture was sent.');
   if (image.length > MAX_B64) fail(413, 'That picture is too big. Try a screenshot instead of a photo.');
+  if (!env.ANTHROPIC_API_KEY) return readWithWorkersAi(env, image, mediaType);
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -109,6 +116,39 @@ async function readScorecard(env, body) {
   let out;
   try { out = JSON.parse(text); } catch { fail(502, 'Couldn’t read that picture. Try a clearer screenshot.'); }
   return cleanDraft(out);
+}
+
+// Free path: Cloudflare Workers AI. No structured-output guarantee, so take the first {...} in the reply
+// and let cleanDraft() drop anything malformed.
+async function readWithWorkersAi(env, image, mediaType) {
+  let out;
+  try {
+    out = await env.AI.run(CF_MODEL, {
+      messages: [
+        { role: 'system', content: 'You read golf scorecards and reply with one JSON object only, no other text.' },
+        { role: 'user', content: `${PROMPT(new Date().toISOString().slice(0, 10))}\nReply with JSON only, with exactly these string keys: ${FIELDS.join(', ')}.` },
+      ],
+      image: `data:${mediaType};base64,${image}`,
+      max_tokens: 400,
+      temperature: 0,
+    });
+  } catch (err) {
+    console.error('workers-ai', String(err?.message || err).slice(0, 300));
+    if (/agree|licen[cs]e/i.test(String(err?.message))) {
+      fail(503, 'The free screenshot reader needs a one-time licence step: Cloudflare dashboard → AI → Workers AI → Playground → pick llama-3.2-11b-vision-instruct → send the word agree.');
+    }
+    fail(502, 'The screenshot reader is busy. Try again in a minute.');
+  }
+  const raw = out?.response ?? out?.result?.response ?? '';
+  let parsed = {};
+  if (raw && typeof raw === 'object') parsed = raw; // some models hand back JSON already parsed
+  else {
+    const match = String(raw).match(/\{[\s\S]*\}/);
+    try { parsed = match ? JSON.parse(match[0]) : {}; } catch { /* leave empty: the player fills it in */ }
+  }
+  const draft = cleanDraft(parsed);
+  if (!draft.score && !draft.course) fail(422, 'Couldn’t read a scorecard in that picture. Try a screenshot of the round summary.');
+  return draft;
 }
 
 const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
