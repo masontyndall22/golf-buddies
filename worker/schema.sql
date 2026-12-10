@@ -64,6 +64,16 @@ CREATE TABLE IF NOT EXISTS rounds (
 CREATE INDEX IF NOT EXISTS rounds_player ON rounds (player_id, played_on);
 CREATE UNIQUE INDEX IF NOT EXISTS rounds_one_per_challenge ON rounds (challenge_id, player_id) WHERE challenge_id IS NOT NULL;
 
+-- Scorecard screenshots read by Claude and waiting for their player to check and post them
+-- (sent from the iPhone Shortcut). Deleted when posted or discarded; older than 14 days are pruned.
+CREATE TABLE IF NOT EXISTS drafts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  player_id   INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  fields      TEXT    NOT NULL,                 -- JSON: {date, course, tee, par, rating, slope, score, note}
+  created_at  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS drafts_player ON drafts (player_id);
+
 -- SHELL TABLE: web push subscriptions, one row per phone. Keep in every app.
 CREATE TABLE IF NOT EXISTS push_subs (
   endpoint    TEXT PRIMARY KEY,                 -- the browser's push URL
@@ -71,3 +81,4 @@ CREATE TABLE IF NOT EXISTS push_subs (
   auth        TEXT NOT NULL,
   created_at  TEXT NOT NULL
 );
+

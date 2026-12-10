@@ -68,6 +68,13 @@
         <span>Editing <b data-el="edit-label"></b></span>
         <button type="button" class="btn-link" data-el="edit-cancel">Cancel</button>
       </div>
+      <section class="card inbox" data-el="inbox" hidden>
+        <h2 class="card-title">From your Shortcut</h2>
+        <ul class="inbox-list" data-el="inbox-list"></ul>
+      </section>
+      <button type="button" class="btn-ghost scan-btn" data-el="scan-btn">Fill from a screenshot</button>
+      <input type="file" data-el="scan-file" accept="image/*" hidden>
+      <p class="form-msg" data-el="scan-msg" role="status"></p>
       <form class="card form" data-el="round-form" novalidate>
         <div class="row-2">
           <label class="field"><span>Date</span><input type="date" data-el="r-date"></label>
@@ -104,6 +111,19 @@
           <button type="button" class="btn-ghost" data-el="import-go" hidden>Import</button>
         </div>
       </section>
+
+      <details class="card shortcut-help">
+        <summary>Share straight from Garmin, TheGrint or 18Birdies (iPhone Shortcut)</summary>
+        <p class="fine">Set this up once. Then screenshot a round, tap Share → <b>Golf Buddies</b>, and it lands at the top of this page to check.</p>
+        <ol class="steps">
+          <li>Open the <b>Shortcuts</b> app → <b>+</b> → name it <b>Golf Buddies</b>. Tap the <b>ⓘ</b> → turn on <b>Show in Share Sheet</b>, and set it to receive <b>Images</b>.</li>
+          <li>Add <b>Convert Image</b> → JPEG. Then <b>Resize Image</b> → width 1500. Then <b>Base64 Encode</b>.</li>
+          <li>Add <b>Get Contents of URL</b>: URL <code data-el="shortcut-url">(set up the server first)</code>, Method <b>POST</b>, Request Body <b>JSON</b> with:
+            <code>pin</code> = your PIN, <code>player</code> = <b data-el="shortcut-name">your name</b>, <code>mediaType</code> = <code>image/jpeg</code>, <code>image</code> = <b>Base64 Encoded</b>.</li>
+          <li>Add <b>Get Dictionary Value</b> → key <code>message</code>, then <b>Show Notification</b> with it.</li>
+        </ol>
+        <p class="fine">Nothing posts by itself: you always check the numbers here first.</p>
+      </details>
     </section>
 
     <!-- CHALLENGES -->
@@ -135,6 +155,8 @@
           <label class="field"><span>Rating</span><input data-el="s-rating" inputmode="decimal" maxlength="4"></label>
           <label class="field"><span>Slope</span><input data-el="s-slope" inputmode="numeric" maxlength="3"></label>
         </div>
+        <button type="button" class="btn-link" data-el="s-scan">Fill from a screenshot</button>
+        <input type="file" data-el="s-scan-file" accept="image/*" hidden>
         <p class="hint" data-el="s-hint"></p>
         <p class="form-msg" data-el="score-msg" role="status"></p>
         <button class="btn-primary" type="submit" data-el="score-submit">Lock In Score</button>

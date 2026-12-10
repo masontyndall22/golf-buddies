@@ -19,6 +19,7 @@
 | friendships | a_id < b_id | mutual, one row per pair |
 | rounds | player, date, course, tee, par, rating10, slope, score, diff10, note, source, challengeId, index10 | 18 holes only. `round_key` (player, date, course, score) refuses duplicates and makes imports safe to re-run |
 | challenges | from, to, created_on, play_by (≤ 30 days), note, revealed_at | scores hidden until both are in; expires the day after play_by |
+| drafts | player, fields (JSON), created_at | screenshot results from the Shortcut; read/deleted with the PIN; pruned after 14 days |
 
 ## Maths (worker/src/golf.js, shared by Worker and app)
 
@@ -29,12 +30,12 @@
 - Challenge: Course Handicap = Index × Slope / 113 + (Rating − Par), rounded; Net = Score − Course
   Handicap; lower net wins, equal is halved. Each player's index is locked in when they post.
 - The app imports `worker/src/golf.js` directly (GitHub Pages serves the whole repo), so there's one copy.
-  Keep that file free of imports. Tests: `node tests/golf.test.mjs`.
+  Keep that file free of imports. Tests: `node tests/golf.test.mjs` and `node tests/scan.test.mjs` (fake Claude API).
 
 ## Tabs
 
 - **Feed:** rounds from me + friends (or everyone), handicap strip, Edit my own rounds.
-- **Post:** post or edit a round (course autofills par/rating/slope from earlier rounds); import a CSV.
+- **Post:** Shortcut inbox, "Fill from a screenshot", post or edit a round (course autofills par/rating/slope), import a CSV, Shortcut setup steps.
 - **Duels:** start a challenge, post my score, see revealed results with the net breakdown.
 - **Players:** my profile, everyone's index with the rounds that count, add/remove friends.
 
@@ -45,12 +46,19 @@
 
 ## Imports (checked 2026-12)
 
-- **Works:** manual entry, CSV file (`rounds-template.csv`; headers matched loosely, US dates OK).
+- **Works:** manual entry, CSV file (`rounds-template.csv`; headers matched loosely, US dates OK), and
+  **screenshots**: `worker/src/scan.js` sends the picture to Claude (`claude-opus-5-5`, JSON-schema output)
+  and returns a draft that fills the Post (or challenge score) form. Rating/slope/par that aren't on the
+  screenshot come from earlier rounds at that course. Needs the `ANTHROPIC_API_KEY` Worker secret.
+- **iPhone Shortcut** (iOS can't put a web app in the Share menu): Share → Golf Buddies posts the image to
+  `/api/inbox` with the PIN and player name; it waits in the `drafts` table and shows at the top of Post
+  ("From your Shortcut") for that player to Review or Discard. Setup steps are in the app (Post tab).
 - **Not available, shown as such in the app (js/importers.js):** Garmin (Golf API is licensed
   partner-only; personal API has no golf), TheGrint (no public API), 18Birdies (no API, no export).
 
 ## Decisions and preferences
 
+- 2026-12-10: Mason chose screenshot import (Claude reads it) + iPhone Shortcut over text-only sharing. Everyone uses iPhones, so no Android share target.
 - 2026-12-10: shared group PIN + pick your profile (Mason chose this over per-player accounts).
 - 2026-12-10: challenge rounds are saved as normal rounds with `challenge_id`; the Worker leaves them
   out of reads (and handicaps) until the challenge is revealed or expires.

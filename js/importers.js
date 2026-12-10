@@ -1,7 +1,8 @@
 // APP FILE: where rounds can come from, other than typing them in.
 //
 // Each importer is { id, name, status, about, ... }:
-//   status 'ready'       works today: has accept (file types) and parse(text) -> {rows, errors}
+//   status 'ready'       works today. kind 'image': a screenshot read by the server (worker/src/scan.js);
+//                        otherwise has accept (file types) and parse(text) -> {rows, errors}
 //   status 'unavailable' no public way in yet: has `why`, shown to the user. NOT a fake connection.
 //
 // rows are {date, course, tee, par, rating, slope, score, note} as strings, and go to
@@ -21,21 +22,25 @@ export const CSV_COLUMNS = ['date', 'course', 'tee', 'par', 'rating', 'slope', '
 
 export const IMPORTERS = [
   {
+    id: 'screenshot', name: 'Screenshot of a round', status: 'ready', kind: 'image',
+    about: 'Pick a screenshot of the round summary from Garmin Golf, TheGrint, 18Birdies or any app. It’s read for you and fills in the form above to check.',
+  },
+  {
     id: 'csv', name: 'CSV file', status: 'ready', accept: '.csv,text/csv,text/plain',
     about: 'A spreadsheet saved as CSV with columns: date, course, tee, par, rating, slope, score (note optional). Works for rounds copied out of any app.',
     parse: parseCsv,
   },
   {
     id: 'garmin', name: 'Garmin Golf', status: 'unavailable',
-    why: 'Garmin only opens its Golf API to licensed business partners, and its personal API doesn’t include golf scorecards. Copy rounds into a CSV for now.',
+    why: 'Garmin only opens its Golf API to licensed business partners, and its personal API doesn’t include golf scorecards. Share a screenshot of the round instead.',
   },
   {
     id: 'grint', name: 'TheGrint', status: 'unavailable',
-    why: 'TheGrint has no public API for other apps. Copy rounds into a CSV for now.',
+    why: 'TheGrint has no public API for other apps. Share a screenshot of the round instead.',
   },
   {
     id: '18birdies', name: '18Birdies', status: 'unavailable',
-    why: '18Birdies has no public API and can’t export rounds to a file. Enter rounds by hand or via CSV.',
+    why: '18Birdies has no public API and can’t export rounds to a file. Share a screenshot of the round instead.',
   },
 ];
 

@@ -1,0 +1,141 @@
+// APP FILE: read a scorecard screenshot with Claude and turn it into a round to check.
+//
+//   POST   /api/scan           {pin, image, mediaType}                 -> {ok, draft}     (in-app button)
+//   POST   /api/inbox          {pin, player, image, mediaType}         -> {ok, message}   (iPhone Shortcut)
+//                              player = the profile name (or playerId). The draft waits in that player's inbox.
+//   POST   /api/inbox/list     {pin, playerId}                         -> {ok, drafts}
+//   DELETE /api/inbox/:id      {pin}                                   -> {ok}
+//
+// image is base64 (no data: prefix), JPEG/PNG/WebP/GIF, under ~5 MB. Nothing is saved as a round here:
+// the player always checks the numbers in the Post form first. Needs the Worker secret ANTHROPIC_API_KEY.
+// Uses the Messages API over plain fetch (the Worker has no npm dependencies by design).
+import { fail, json, readBody, checkPin, norm, keyOf, now } from './lib.js';
+
+const MODEL = 'claude-opus-5-5';
+const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const MAX_B64 = 6_800_000; // ≈ 5 MB of image
+const FIELDS = ['date', 'course', 'tee', 'par', 'rating', 'slope', 'score', 'note'];
+
+export async function scanRoute(m, path, request, env) {
+  if (m === 'POST' && path === '/api/scan') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    return json({ ok: true, draft: await readScorecard(env, body) });
+  }
+
+  if (m === 'POST' && path === '/api/inbox') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    const who = norm(body.player || body.playerId);
+    const player = await env.DB.prepare('SELECT id, name FROM players WHERE name_key = ? OR id = ?')
+      .bind(keyOf(who), Number(who) || 0).first();
+    if (!player) fail(400, `No player called “${who}”. Use your name exactly as it is in Golf Buddies.`);
+    const draft = await readScorecard(env, body);
+    const t = now();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM drafts WHERE created_at < ?").bind(new Date(Date.now() - 14 * 864e5).toISOString()),
+      env.DB.prepare('INSERT INTO drafts (player_id, fields, created_at) VALUES (?, ?, ?)').bind(player.id, JSON.stringify(draft), t),
+    ]);
+    const bits = [draft.score && `${draft.score}`, draft.course].filter(Boolean).join(' at ');
+    return json({ ok: true, message: `Got it${bits ? `: ${bits}` : ''}. Open Golf Buddies → Post to check it and post it.` });
+  }
+
+  if (m === 'POST' && path === '/api/inbox/list') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    const { results } = await env.DB.prepare('SELECT * FROM drafts WHERE player_id = ? ORDER BY id DESC LIMIT 20')
+      .bind(Number(body.playerId) || 0).all();
+    return json({ ok: true, drafts: results.map((d) => ({ id: d.id, created: d.created_at, ...JSON.parse(d.fields) })) });
+  }
+
+  const one = path.match(/^\/api\/inbox\/(\d+)$/);
+  if (one && m === 'DELETE') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    await env.DB.prepare('DELETE FROM drafts WHERE id = ?').bind(Number(one[1])).run();
+    return json({ ok: true });
+  }
+
+  return null;
+}
+
+async function readScorecard(env, body) {
+  if (!env.ANTHROPIC_API_KEY) fail(503, 'Screenshot reading isn’t set up yet (the server needs an Anthropic API key).');
+  const image = String(body.image || '').replace(/^data:[^,]+,/, '').replace(/\s+/g, '');
+  const mediaType = MEDIA.includes(body.mediaType) ? body.mediaType : 'image/jpeg';
+  if (!image) fail(400, 'No picture was sent.');
+  if (image.length > MAX_B64) fail(413, 'That picture is too big. Try a screenshot instead of a photo.');
+
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2026-10-21',
+      'anthropic-beta': 'server-side-fallback-2026-07-01',
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: 16000,
+      fallbacks: 'default', // if a safety check declines, the API retries on a suitable model
+      output_config: {
+        effort: 'low',
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
+            properties: Object.fromEntries(FIELDS.map((k) => [k, { type: 'string' }])),
+            required: FIELDS,
+            additionalProperties: false,
+          },
+        },
+      },
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data: image } },
+          { type: 'text', text: PROMPT(new Date().toISOString().slice(0, 10)) },
+        ],
+      }],
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error('anthropic', res.status, JSON.stringify(data).slice(0, 500));
+    fail(502, res.status === 400 ? 'Couldn’t read that picture. Try a clearer screenshot.' : 'The screenshot reader is busy. Try again in a minute.');
+  }
+  if (data.stop_reason === 'refusal') fail(422, 'Couldn’t read a scorecard in that picture.');
+  const text = (data.content || []).find((b) => b.type === 'text')?.text || '{}';
+  let out;
+  try { out = JSON.parse(text); } catch { fail(502, 'Couldn’t read that picture. Try a clearer screenshot.'); }
+  return cleanDraft(out);
+}
+
+const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
+
+Fill each field as a string, or "" when it isn't shown. Never guess a number that isn't visible.
+- date: YYYY-MM-DD. Today is ${today}; if the year isn't shown, use the most recent date that isn't in the future.
+- course: course name as shown (drop the city).
+- tee: tee name or colour, e.g. "Blue".
+- par: total par for 18 holes, e.g. "72".
+- rating: Course Rating with one decimal, e.g. "71.4". Only if shown.
+- slope: Slope Rating, e.g. "128". Only if shown.
+- score: total gross strokes for 18 holes, e.g. "88" (not the score relative to par, not net).
+- note: anything a golfer would brag about that's clearly shown (e.g. "2 birdies"), else "".
+If only 9 holes were played, return "" for score and say "9 holes only" in note.`;
+
+// Keep only well-formed values; the Post form and /api/rounds re-check everything anyway.
+export function cleanDraft(d) {
+  const s = (k, max) => norm(d?.[k]).slice(0, max);
+  const num = (k, re) => (re.test(s(k, 6)) ? s(k, 6) : '');
+  return {
+    date: /^\d{4}-\d{2}-\d{2}$/.test(s('date', 10)) ? s('date', 10) : '',
+    course: s('course', 60),
+    tee: s('tee', 20),
+    par: num('par', /^\d{2}$/),
+    rating: num('rating', /^\d{2}(\.\d)?$/),
+    slope: num('slope', /^\d{2,3}$/),
+    score: num('score', /^\d{2,3}$/),
+    note: s('note', 140),
+  };
+}

@@ -23,3 +23,4 @@ database_id = "REPLACE_ME"              # printed by: npx wrangler d1 create gol
 #   APP_PIN            PIN the app asks for before saving (letters/numbers, case-sensitive)
 #   VAPID_PUBLIC_KEY   from gen-vapid.mjs (also goes in js/config.js, it's public)
 #   VAPID_PRIVATE_KEY  from gen-vapid.mjs (secret)
+#   ANTHROPIC_API_KEY  Claude API key for reading scorecard screenshots (console.anthropic.com)

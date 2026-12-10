@@ -1,7 +1,8 @@
 // APP FILE: the Duels tab. Start a challenge, post your score, see the result once both are in.
 import { $, h, clear, toast } from '../dom.js';
 import { get, subscribe } from '../store.js';
-import { meId, nameOf, handicapOf, friendIdsOf, startChallenge, submitChallengeScore, cancelChallenge } from '../state.js';
+import { meId, nameOf, handicapOf, friendIdsOf, startChallenge, submitChallengeScore, cancelChallenge, scanScreenshot, clearDraft } from '../state.js';
+import { imageToJpegBase64 } from '../image.js';
 import { fmtDate, localDate } from '../format.js';
 import { addDays, fmtIndex } from '../../worker/src/golf.js';
 import { showPinField } from './settings.js';
@@ -163,7 +164,25 @@ async function onCancel(id, btn) {
   try { await cancelChallenge(id); toast('Challenge cancelled'); } catch (err) { toast(err.message, 4000); pinHelp(err); }
 }
 
+async function onScoreScan(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file || !scoringId) return;
+  msg('score-msg', 'Reading your screenshot…');
+  try {
+    const d = await scanScreenshot(await imageToJpegBase64(file), 'image/jpeg', 'duel');
+    const missing = scoreFields.fillDraft(d.fields);
+    clearDraft();
+    msg('score-msg', `${d.sample ? 'Preview mode: sample data, not read from your picture. ' : ''}${missing.length ? `Add the ${missing.join(', ')}, then` : 'Check it, then'} tap Lock In Score.`);
+  } catch (err) {
+    msg('score-msg', err.message, 'error');
+    pinHelp(err);
+  }
+}
+
 export function initDuels() {
+  $('s-scan').addEventListener('click', () => $('s-scan-file').click());
+  $('s-scan-file').addEventListener('change', onScoreScan);
   scoreFields = wireRoundFields('s');
   const t = localDate();
   $('d-playby').value = addDays(t, 7);

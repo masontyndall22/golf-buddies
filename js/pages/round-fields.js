@@ -52,10 +52,20 @@ export function wireRoundFields(prefix) {
     hint();
   }
 
+  // A scanned screenshot (all strings). Missing par/rating/slope come from earlier rounds at that course.
+  function fillDraft(f) {
+    el('date').value = f.date || localDate();
+    for (const k of ['course', 'tee', 'par', 'rating', 'slope', 'score']) el(k).value = f[k] || '';
+    if (el('note')) el('note').value = f.note || '';
+    autofill();
+    hint();
+    return ['course', 'par', 'rating', 'slope', 'score'].filter((k) => !el(k).value);
+  }
+
   el('course').addEventListener('change', autofill);
   el('tee').addEventListener('change', autofill);
   for (const k of ['par', 'rating', 'slope', 'score']) el(k).addEventListener('input', hint);
-  return { read, fill, hint };
+  return { read, fill, fillDraft, hint };
 }
 
 // Course names for the shared <datalist>, most played first.

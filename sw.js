@@ -4,12 +4,12 @@
 //  1. Bump VERSION on EVERY front-end change (any file in SHELL), or installed phones keep the old copy.
 //  2. Every file the app loads must be listed in SHELL, or the app breaks offline.
 //  3. A missing SHELL file makes install fail completely, so keep this list exact.
-const VERSION = 'golf-buddies-v2';
+const VERSION = 'golf-buddies-v3';
 const APP_NAME = 'Golf Buddies'; // default notification title
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.json',
   'js/app.js', 'js/config.js', 'js/dom.js', 'js/format.js', 'js/nav.js',
-  'js/api.js', 'js/push.js', 'js/store.js', 'js/state.js', 'js/importers.js', 'worker/src/golf.js',
+  'js/api.js', 'js/push.js', 'js/store.js', 'js/state.js', 'js/importers.js', 'js/image.js', 'worker/src/golf.js',
   'js/pages/feed.js', 'js/pages/post.js', 'js/pages/duels.js', 'js/pages/players.js', 'js/pages/round-fields.js',
   'js/pages/alerts.js', 'js/pages/settings.js', 'rounds-template.csv',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon-180.png',

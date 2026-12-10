@@ -25,6 +25,8 @@ const ME = 'me';              // this phone's player id
 set({
   players: [], friends: [], rounds: [], challenges: [], today: localDate(), updated: null,
   me: Number(read(ME)) || null, loading: true, error: null, editingRound: null,
+  inbox: [],      // screenshots sent from the iPhone Shortcut, waiting to be checked (needs the server)
+  draft: null,    // a scanned round for a form: {target: 'post'|'duel', fields, inboxId?, sample?}
 });
 
 const golfApi = {
@@ -40,6 +42,9 @@ const golfApi = {
   challenge: (b) => call('POST', '/api/challenges', b),
   submitScore: (id, b) => call('POST', `/api/challenges/${id}/score`, b),
   cancelChallenge: (id, b) => call('DELETE', `/api/challenges/${id}`, b),
+  scan: (b) => call('POST', '/api/scan', b),
+  inbox: (b) => call('POST', '/api/inbox/list', b),
+  dropDraft: (id, b) => call('DELETE', `/api/inbox/${id}`, b),
 };
 
 // ---------- Read helpers (pure; pages use these) ----------
@@ -86,6 +91,7 @@ export async function load() {
   try {
     if (hasApi()) apply(await golfApi.snapshot());
     else apply(localSnapshot(await previewDb()));
+    loadInbox();
   } catch (e) {
     set({ loading: false, error: e.message });
   }
@@ -98,6 +104,7 @@ export function setMe(id) {
   store(ME, p ? String(p.id) : null);
   set({ me: p ? p.id : null });
   if (p) setName(p.name);
+  loadInbox();
 }
 
 // ---------- Writes ----------
@@ -171,7 +178,9 @@ export async function saveRound(entry) {
     const body = { ...base(), playerId, ...entry };
     apply(editing ? await golfApi.editRound(editing.id, body) : await golfApi.addRound(body));
   }
-  set({ editingRound: null });
+  const fromInbox = !editing && get().draft?.inboxId;
+  set({ editingRound: null, draft: null });
+  if (fromInbox) discardDraft(fromInbox).catch(() => {});
   return { edited: Boolean(editing), preview: !hasApi() };
 }
 
@@ -249,6 +258,38 @@ export async function cancelChallenge(id) {
     return;
   }
   apply(await golfApi.cancelChallenge(id, { pin: requirePin() }));
+}
+
+// ---------- Screenshots (read by Claude on the server) ----------
+
+// image: base64 JPEG without the data: prefix. Puts the result in state.draft for the Post form.
+// target: 'post' (the Post form) or 'duel' (the open challenge score form).
+export async function scanScreenshot(image, mediaType = 'image/jpeg', target = 'post') {
+  if (!hasApi()) {
+    // Preview mode has no server to read pictures, so show what a result looks like. Labelled as a sample.
+    set({ draft: { target, sample: true, fields: { date: localDate(), course: 'Rancho Park', tee: 'White', par: '71', rating: '', slope: '', score: '85', note: '' } } });
+    return get().draft;
+  }
+  const res = await golfApi.scan({ pin: requirePin(), image, mediaType });
+  set({ draft: { target, fields: res.draft } });
+  return get().draft;
+}
+
+export function useInboxDraft(id) {
+  const d = get().inbox.find((x) => x.id === id);
+  if (d) set({ draft: { target: 'post', fields: d, inboxId: d.id } });
+}
+export function clearDraft() { if (get().draft) set({ draft: null }); }
+
+export async function loadInbox() {
+  const me = meId();
+  if (!hasApi() || !me || !get().pin) { if (get().inbox.length) set({ inbox: [] }); return; }
+  try { set({ inbox: (await golfApi.inbox({ pin: get().pin, playerId: me })).drafts || [] }); } catch { /* quiet: it's a nice-to-have */ }
+}
+
+export async function discardDraft(id) {
+  if (hasApi()) await golfApi.dropDraft(id, { pin: requirePin() });
+  set({ inbox: get().inbox.filter((d) => d.id !== id), draft: get().draft?.inboxId === id ? null : get().draft });
 }
 
 // ---------- Preview mode: a local "database" with the Worker's rules ----------

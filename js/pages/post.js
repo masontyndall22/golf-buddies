@@ -1,7 +1,12 @@
 // APP FILE: the Post tab. Add or edit one round, and import many from a file.
 import { $, h, clear, toast } from '../dom.js';
 import { get, subscribe } from '../store.js';
-import { saveRound, deleteRound, cancelEditRound, importRounds, meId } from '../state.js';
+import {
+  saveRound, deleteRound, cancelEditRound, importRounds, meId, playerById,
+  scanScreenshot, useInboxDraft, discardDraft, clearDraft,
+} from '../state.js';
+import { API_BASE } from '../config.js';
+import { imageToJpegBase64 } from '../image.js';
 import { IMPORTERS } from '../importers.js';
 import { plural, fmtDate } from '../format.js';
 import { go } from '../nav.js';
@@ -26,6 +31,7 @@ function fill(editing) {
   $('delete').hidden = !editing;
   fields.fill(editing);
   msg('form-msg', '');
+  msg('scan-msg', '');
 }
 
 async function onSubmit(e) {
@@ -79,7 +85,10 @@ function renderImporters() {
         h('b', { text: imp.name }),
         h('span', { class: `pill${ready ? ' is-ok' : ''}`, text: ready ? 'Works' : 'Not available' })),
       h('p', { class: 'fine', text: ready ? imp.about : imp.why }),
-      ready ? h('button', { type: 'button', class: 'btn-link', onclick: () => openImport(imp) }, 'Choose a file') : null,
+      ready ? h('button', {
+        type: 'button', class: 'btn-link',
+        onclick: () => (imp.kind === 'image' ? $('scan-file').click() : openImport(imp)),
+      }, imp.kind === 'image' ? 'Choose a screenshot' : 'Choose a file') : null,
     ));
   }
 }
@@ -126,11 +135,72 @@ async function onImport() {
   }
 }
 
+// ---------- Screenshots + Shortcut inbox ----------
+
+async function onScanFile(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  const btn = $('scan-btn');
+  btn.disabled = true;
+  msg('scan-msg', 'Reading your screenshot…');
+  try {
+    await scanScreenshot(await imageToJpegBase64(file), 'image/jpeg', 'post');
+  } catch (err) {
+    msg('scan-msg', err.message, 'error');
+    pinHelp(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+const LABELS = { course: 'course', par: 'par', rating: 'rating', slope: 'slope', score: 'score' };
+function showDraft(d) {
+  if (!d || d.target !== 'post') return;
+  if (get().editingRound) cancelEditRound();
+  const missing = fields.fillDraft(d.fields).map((k) => LABELS[k]);
+  const head = d.sample ? 'Preview mode: this is sample data, not read from your picture.' : 'Filled in from the screenshot.';
+  msg('scan-msg', `${head} ${missing.length ? `Add the ${missing.join(', ')} (not on the screenshot), then` : 'Check it, then'} tap Post Round.`, missing.length ? '' : 'ok');
+  $('round-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderInbox() {
+  const { inbox } = get();
+  $('inbox').hidden = !inbox.length;
+  const list = clear($('inbox-list'));
+  for (const d of inbox) {
+    list.append(h('li', { class: 'inbox-item' },
+      h('div', {},
+        h('b', { text: [d.score, d.course].filter(Boolean).join(' at ') || 'Scorecard' }),
+        h('span', { class: 'item-meta', text: ` ${d.date ? fmtDate(d.date) : 'no date'}${d.note ? ` · ${d.note}` : ''}` })),
+      h('div', { class: 'inbox-actions' },
+        h('button', { type: 'button', class: 'btn-ghost small', onclick: () => useInboxDraft(d.id) }, 'Review'),
+        h('button', {
+          type: 'button', class: 'btn-link',
+          onclick: async () => { try { await discardDraft(d.id); } catch (err) { toast(err.message, 4000); pinHelp(err); } },
+        }, 'Discard'))));
+  }
+}
+
+function renderShortcutHelp() {
+  $('shortcut-url').textContent = API_BASE ? `${API_BASE.replace(/\/+$/, '')}/api/inbox` : '(set up the server first)';
+  $('shortcut-name').textContent = playerById(meId())?.name || 'your name in Golf Buddies';
+}
+
 export function initPost() {
+  $('scan-btn').addEventListener('click', () => $('scan-file').click());
+  $('scan-file').addEventListener('change', onScanFile);
+  subscribe((s, patch) => {
+    if ('draft' in patch) showDraft(s.draft);
+    if ('inbox' in patch) renderInbox();
+    if ('me' in patch || 'players' in patch) renderShortcutHelp();
+  });
+  renderInbox();
+  renderShortcutHelp();
   fields = wireRoundFields('r');
   $('round-form').addEventListener('submit', onSubmit);
   $('delete').addEventListener('click', onDelete);
-  $('edit-cancel').addEventListener('click', () => { cancelEditRound(); go('feed'); });
+  $('edit-cancel').addEventListener('click', () => { cancelEditRound(); clearDraft(); go('feed'); });
   $('import-file').addEventListener('change', onFile);
   $('import-go').addEventListener('click', onImport);
   renderImporters();
