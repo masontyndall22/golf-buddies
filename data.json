@@ -1,0 +1,8 @@
+{
+  "updated": "2026-01-01T12:00:00.000Z",
+  "items": [
+    { "id": 1, "title": "First example item", "note": "Preview mode: this comes from data.json", "addedBy": "Sam", "date": "2026-01-01" },
+    { "id": 2, "title": "Second example item", "note": "", "addedBy": "Alex", "date": "2026-01-02" },
+    { "id": 3, "title": "Third example item", "note": "Edit or delete me to try the form", "addedBy": "", "date": "2026-01-03" }
+  ]
+}
