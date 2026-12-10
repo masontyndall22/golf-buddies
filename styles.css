@@ -262,3 +262,4 @@ h1 { font: 800 40px/1 var(--display); text-transform: uppercase; letter-spacing:
 .shortcut-help .steps { margin: 8px 0; padding-left: 1.3em; display: grid; gap: 8px; font-size: 14px; }
 .shortcut-help code { background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; font-size: 13px; overflow-wrap: anywhere; }
 .shortcut-help .fine { margin: 6px 0 0; }
+.field input.is-missing { border-color: var(--warn); background: rgba(255,90,31,.08); }

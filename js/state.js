@@ -16,6 +16,7 @@ import { get, set, read, store, readJson, storeJson, requirePin, setName } from 
 import { norm, keyOf, localDate } from './format.js';
 import {
   handicap, playingIndex10, differential10, roundProblem, publicChallenge, challengeLine, addDays,
+  courseKey, teeKey,
 } from '../worker/src/golf.js';
 
 const CACHE = 'cache';        // last snapshot from the API, so the app opens offline
@@ -64,12 +65,25 @@ export function handicapOf(id) {
   return Number.isFinite(manual) ? { ...h, index10: manual, from: 'starting' } : { ...h, from: null };
 }
 
-// Last tee details used at a course, to fill in rating/slope/par automatically.
-export function lastTeeAt(course, tee = '') {
-  const c = keyOf(course);
-  if (!c) return null;
-  const all = get().rounds.filter((r) => keyOf(r.course) === c);
-  return all.find((r) => keyOf(r.tee) === keyOf(tee)) || all[0] || null;
+// What the group already knows about a course, from anyone's posted rounds (newest first), so a
+// screenshot or typed round can fill in what's missing.
+//   course  the spelling already in use (so the same course isn't listed twice)
+//   tee     the matching tee: {tee, par, rating10, slope}, or null when the tee is unknown or new
+//   tees    every tee seen there: [{tee, par, rating10, slope}]
+//   par     course par when every tee agrees on it
+export function courseInfo(course, tee = '') {
+  const c = courseKey(course);
+  if (!norm(course) || !c) return null;
+  const all = get().rounds.filter((r) => courseKey(r.course) === c);
+  if (!all.length) return null;
+  const tees = [];
+  for (const r of all) {
+    if (!tees.some((t) => teeKey(t.tee) === teeKey(r.tee))) tees.push({ tee: r.tee, par: r.par, rating10: r.rating10, slope: r.slope });
+  }
+  const t = teeKey(tee);
+  const match = t ? tees.find((x) => teeKey(x.tee) === t) : tees.length === 1 ? tees[0] : null;
+  const pars = new Set(tees.map((x) => x.par));
+  return { course: all[0].course, tee: match || null, tees, par: pars.size === 1 ? tees[0].par : null };
 }
 
 // ---------- Load ----------

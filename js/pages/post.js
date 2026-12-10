@@ -154,13 +154,13 @@ async function onScanFile(e) {
   }
 }
 
-const LABELS = { course: 'course', par: 'par', rating: 'rating', slope: 'slope', score: 'score' };
+const LABELS = { date: 'date', course: 'course', par: 'par', rating: 'rating', slope: 'slope', score: 'score' };
 function showDraft(d) {
   if (!d || d.target !== 'post') return;
   if (get().editingRound) cancelEditRound();
   const missing = fields.fillDraft(d.fields).map((k) => LABELS[k]);
   const head = d.sample ? 'Preview mode: this is sample data, not read from your picture.' : 'Filled in from the screenshot.';
-  msg('scan-msg', `${head} ${missing.length ? `Add the ${missing.join(', ')} (not on the screenshot), then` : 'Check it, then'} tap Post Round.`, missing.length ? '' : 'ok');
+  msg('scan-msg', `${head} ${missing.length ? `Fill in the outlined ${missing.join(', ')} (not on the screenshot and not known for this course yet), then` : 'Everything’s filled in. Check it, then'} tap Post Round.`, missing.length ? '' : 'ok');
   $('round-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 

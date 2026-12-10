@@ -73,3 +73,12 @@ assert.deepEqual(p.rows[0], { date: '2026-05-31', course: 'Pine, Valley', tee: '
 assert.match(parseCsv('date,course\n1,2').errors[0], /Missing columns: par, rating, slope, score/);
 assert.equal(toIsoDate('1/2/2026'), '2026-01-02');
 console.log('all golf tests passed');
+
+// Course matching for autofill
+assert.equal(g.courseKey('Rivercut Golf Course (Rivercut)'), g.courseKey('Rivercut'));
+assert.equal(g.courseKey('RIVERCUT G.C.'), g.courseKey('Rivercut Golf Club'));
+assert.equal(g.courseKey('The Links at Spanish Bay'), 'at spanish bay');
+assert.notEqual(g.courseKey('Torrey Pines South'), g.courseKey('Torrey Pines North'));
+assert.equal(g.courseKey('Golf Club'), 'golf club'); // all filler: falls back to the plain name
+assert.equal(g.teeKey('White Tees'), g.teeKey('white'));
+console.log('course matching tests passed');

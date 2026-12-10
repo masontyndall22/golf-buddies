@@ -113,6 +113,17 @@ export function roundProblem(r) {
   return '';
 }
 
+// Matching key for course names, so "Rivercut", "Rivercut Golf Course" and "RIVERCUT G.C. (Rivercut)"
+// count as the same course. Only for matching; the first spelling saved is the one shown.
+const COURSE_FILLER = /\b(the|golf|course|club|links|gc|g c|cc|c c|country|municipal|muni|public)\b/g;
+export function courseKey(name) {
+  const k = String(name ?? '').toLowerCase()
+    .replace(/\([^)]*\)/g, ' ').replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(COURSE_FILLER, ' ').replace(/\s+/g, ' ').trim();
+  return k || String(name ?? '').toLowerCase().trim();
+}
+export const teeKey = (tee) => String(tee ?? '').toLowerCase().replace(/\btees?\b/g, '').replace(/[^a-z0-9]+/g, '');
+
 export const fmtIndex = (index10) => {
   if (index10 == null) return '–';
   return index10 < 0 ? `+${(-index10 / 10).toFixed(1)}` : (index10 / 10).toFixed(1);
