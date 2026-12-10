@@ -15,13 +15,15 @@
 //   2. Otherwise Cloudflare Workers AI (free daily allowance), via the [ai] binding in wrangler.toml,
 //      model @cf/meta/llama-3.2-11b-vision-instruct. Its Meta licence must be accepted once (APP.md).
 import { fail, json, readBody, checkPin, norm, keyOf, now } from './lib.js';
+import { cleanHoles } from './golf.js';
 
 const MODEL = 'claude-opus-5-5';
 const CF_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_B64 = 6_800_000; // ≈ 5 MB of image
 // toPar is only asked of the model (it's how 18Birdies shows par); cleanDraft turns it into par.
-const FIELDS = ['date', 'course', 'tee', 'par', 'toPar', 'rating', 'slope', 'score', 'note'];
+// holeScores/holePars are 18 comma-separated numbers (or ""), only when the screen shows them.
+const FIELDS = ['date', 'course', 'tee', 'par', 'toPar', 'rating', 'slope', 'score', 'holeScores', 'holePars', 'note'];
 
 export async function scanRoute(m, path, request, env) {
   if (m === 'POST' && path === '/api/scan') {
@@ -130,7 +132,7 @@ async function readWithWorkersAi(env, image, mediaType) {
         { role: 'user', content: `${PROMPT(new Date().toISOString().slice(0, 10))}\nReply with JSON only, with exactly these string keys: ${FIELDS.join(', ')}.` },
       ],
       image: `data:${mediaType};base64,${image}`,
-      max_tokens: 400,
+      max_tokens: 600,
       temperature: 0,
     });
   } catch (err) {
@@ -163,6 +165,8 @@ Fill each field as a string, or "" when it isn't shown. Never guess a number tha
 - rating: Course Rating with one decimal, e.g. "71.4". Only if shown. Often shown together as "Course Rating/Slope 70.1/120": rating "70.1", slope "120".
 - slope: Slope Rating, e.g. "128". Only if shown.
 - score: total gross strokes for 18 holes, e.g. "84". If a "Gross" or "TOT" total is shown, use it. Never use the to-par number or a net score. If only hole-by-hole scores are shown, add up all 18.
+- holeScores: if hole-by-hole scores are shown for all 18 holes, the player's strokes on each hole in order 1 to 18, comma separated, e.g. "4,5,3,...". Read the OUT/IN rows as holes 1–9 then 10–18; skip OUT, IN and TOT totals. Otherwise "".
+- holePars: the par of each hole 1 to 18, comma separated, if a Par row is shown. If there's no Par row but the scores are marked the usual way, work each par out from the marks: plain number = par, circle = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If you can't tell for every hole, return "".
 - note: anything a golfer would brag about that's clearly shown (e.g. "2 birdies"), else "".
 If only 9 holes were played, return "" for score and say "9 holes only" in note.`;
 
@@ -188,6 +192,22 @@ export function cleanDraft(d) {
   let slope = s('slope', 6);
   const pair = rating.match(/^(\d{2}(?:\.\d)?)\s*\/\s*(\d{2,3})$/);
   if (pair) { rating = pair[1]; if (!/^\d{2,3}$/.test(slope)) slope = pair[2]; }
+  // Hole by hole: keep the scores only if all 18 add up to the total (or give the total when it's missing),
+  // and the pars only if they're sane (and add up to par when that's known; else they give par).
+  let holeScores = '';
+  let holePars = '';
+  let total = score;
+  const hs = cleanHoles(s('holeScores', 120), '', score ? Number(score) : NaN, NaN);
+  if (hs.holes) {
+    holeScores = hs.holes.s.join(',');
+    if (!total) total = String(hs.holes.s.reduce((a, b) => a + b, 0));
+    const hp = cleanHoles(holeScores, s('holePars', 120), Number(total), par ? Number(par) : NaN);
+    if (hp.holes?.p) {
+      holePars = hp.holes.p.join(',');
+      const psum = hp.holes.p.reduce((a, b) => a + b, 0);
+      if (!par && psum >= 54 && psum <= 80) par = String(psum);
+    }
+  }
   return {
     date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
     // Same course must read the same each time (for autofill): drop a trailing "(Rivercut)"-style suffix.
@@ -197,7 +217,9 @@ export function cleanDraft(d) {
     par,
     rating: /^\d{2}(\.\d)?$/.test(rating) ? rating : '',
     slope: /^\d{2,3}$/.test(slope) ? slope : '',
-    score,
+    score: total,
+    holeScores,
+    holePars,
     note: s('note', 140),
   };
 }

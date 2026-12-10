@@ -1,6 +1,7 @@
 // APP FILE: rounds (18-hole scores).
 //
-//   POST   /api/rounds          add one     {pin, playerId, date, course, tee?, par, rating, slope, score, note?}
+//   POST   /api/rounds          add one     {pin, playerId, date, course, tee?, par, rating, slope, score, note?,
+//                                            holeScores?: [18], holePars?: [18]}   (hole by hole is optional)
 //   PUT    /api/rounds/:id      edit one    same fields (not allowed for challenge rounds)
 //   DELETE /api/rounds/:id      delete one  {pin}       (not allowed for challenge rounds)
 //   POST   /api/rounds/import   many at once {pin, playerId, source:'csv', rows:[{date, course, tee, par, rating, slope, score, note}]}
@@ -9,7 +10,7 @@
 // here (golf.js), never trusted from the app.
 import { fail, json, readBody, checkPin, norm, keyOf, now } from './lib.js';
 import { notifyAll } from './push.js';
-import { differential10, roundProblem } from './golf.js';
+import { differential10, roundProblem, cleanHoles } from './golf.js';
 import { snapshot, today } from './snapshot.js';
 
 const MAX = { course: 60, tee: 20, note: 140, name: 24, importRows: 200 };
@@ -66,9 +67,9 @@ export async function roundsRoute(m, path, request, env, ctx) {
       try {
         await env.DB.prepare(
           `UPDATE rounds SET played_on = ?, course = ?, tee = ?, par = ?, rating10 = ?, slope = ?, score = ?, diff10 = ?,
-             note = ?, round_key = ?, updated_at = ? WHERE id = ?`,
+             note = ?, holes = ?, round_key = ?, updated_at = ? WHERE id = ?`,
         ).bind(r.date, r.course, r.tee, r.par, r.rating10, r.slope, r.score, differential10(r.score, r.rating10, r.slope),
-          r.note, roundKey(existing.player_id, r), now(), id).run();
+          r.note, r.holes, roundKey(existing.player_id, r), now(), id).run();
       } catch (err) { dupOrThrow(err); }
     }
     return json({ ok: true, ...(await snapshot(env)) });
@@ -101,6 +102,9 @@ export function cleanRound(body) {
   };
   const problem = roundProblem(r);
   if (problem) fail(400, problem);
+  const h = cleanHoles(body.holeScores, body.holePars, r.score, r.par);
+  if (h.error) fail(400, h.error);
+  r.holes = h.holes ? JSON.stringify(h.holes) : null;
   return r;
 }
 
@@ -111,11 +115,11 @@ export const roundKey = (playerId, r) => `${playerId}|${r.date}|${keyOf(r.course
 function insertStmt(env, playerId, r, extra, t, ignoreDup = false) {
   return env.DB.prepare(
     `INSERT ${ignoreDup ? 'OR IGNORE ' : ''}INTO rounds
-       (player_id, played_on, course, tee, par, rating10, slope, score, diff10, note, source, round_key,
+       (player_id, played_on, course, tee, par, rating10, slope, score, diff10, note, holes, source, round_key,
         challenge_id, index10, added_by, created_on, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
   ).bind(playerId, r.date, r.course, r.tee, r.par, r.rating10, r.slope, r.score, differential10(r.score, r.rating10, r.slope),
-    r.note, extra.source, roundKey(playerId, r), extra.challengeId ?? null, extra.index10 ?? null, extra.addedBy || '', t, t);
+    r.note, r.holes, extra.source, roundKey(playerId, r), extra.challengeId ?? null, extra.index10 ?? null, extra.addedBy || '', t, t);
 }
 
 export async function insertRound(env, playerId, r, extra) {

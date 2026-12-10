@@ -17,7 +17,7 @@
 |--------|--------|-------|
 | players | name, homeCourse, manualIndex10 (starting index) | name unique (ignores case/spaces). No logins: each phone picks "You are" in Settings |
 | friendships | a_id < b_id | mutual, one row per pair |
-| rounds | player, date, course, tee, par, rating10, slope, score, diff10, note, source, challengeId, index10 | 18 holes only. `round_key` (player, date, course, score) refuses duplicates and makes imports safe to re-run |
+| rounds | player, date, course, tee, par, rating10, slope, score, diff10, note, holes, source, challengeId, index10 | 18 holes only. `round_key` (player, date, course, score) refuses duplicates and makes imports safe to re-run |
 | challenges | from, to, created_on, play_by (≤ 30 days), note, revealed_at | scores hidden until both are in; expires the day after play_by |
 | drafts | player, fields (JSON), created_at | screenshot results from the Shortcut; read/deleted with the PIN; pruned after 14 days |
 
@@ -34,8 +34,8 @@
 
 ## Tabs
 
-- **Feed:** rounds from me + friends (or everyone), handicap strip, Edit my own rounds.
-- **Post:** Shortcut inbox, "Fill from a screenshot", post or edit a round (course autofills par/rating/slope), import a CSV, Shortcut setup steps.
+- **Feed:** rounds from me + friends (or everyone), handicap strip, Edit my own rounds, "Scorecard" on rounds that have hole scores.
+- **Post:** Shortcut inbox, "Fill from a screenshot", post or edit a round (course autofills par/rating/slope, and hole pars), optional hole-by-hole grid, import a CSV, Shortcut setup steps.
 - **Duels:** start a challenge, post my score, see revealed results with the net breakdown.
 - **Players:** my profile, everyone's index with the rounds that count, add/remove friends.
 
@@ -61,6 +61,10 @@
 
 ## Decisions and preferences
 
+- 2026-12-10: hole-by-hole is optional (Mason asked). `rounds.holes` is JSON `{"s":[18 scores],"p":[18 pars]|null}`;
+  scores must add up to the total and pars to par (`cleanHoles` in golf.js). Marks like 18Birdies:
+  circle = birdie, double circle = eagle, square = bogey, double square = double bogey or worse.
+  The screenshot reader works out pars from those marks when there's no Par row. Challenge scores have no grid.
 - 2026-12-10: free Workers AI is the default reader; Claude only if an Anthropic key is added (Mason asked for a free option).
 - 2026-12-10: Mason chose screenshot import (Claude reads it) + iPhone Shortcut over text-only sharing. Everyone uses iPhones, so no Android share target.
 - 2026-12-10: shared group PIN + pick your profile (Mason chose this over per-player accounts).

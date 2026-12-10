@@ -4,12 +4,22 @@ import { $, h, clear } from '../dom.js';
 import { get, subscribe } from '../store.js';
 import { courseInfo } from '../state.js';
 import { norm, localDate } from '../format.js';
-import { differential10, roundProblem, courseKey } from '../../worker/src/golf.js';
+import { differential10, roundProblem, courseKey, holeMark } from '../../worker/src/golf.js';
 
 const FIELDS = ['date', 'course', 'tee', 'par', 'rating', 'slope', 'score'];
 
 export function wireRoundFields(prefix) {
   const el = (k) => $(`${prefix}-${k}`);
+  const holes = el('holes') ? holeGrid(el('holes'), onHoles) : null; // only the Post form has the grid
+
+  // All 18 scores typed -> the total follows them; all 18 pars typed -> so does par (if empty).
+  function onHoles() {
+    const sum = holes.total('s');
+    if (sum != null) { el('score').value = sum; markMissing(); }
+    const psum = holes.total('p');
+    if (psum != null && !el('par').value) el('par').value = psum;
+    hint();
+  }
 
   // A course anyone in the group has posted before fills in its par, rating and slope. Only empty
   // boxes are filled (never what was typed or read), and rating/slope only from the SAME tees.
@@ -25,6 +35,7 @@ export function wireRoundFields(prefix) {
       if (!el('par').value) el('par').value = t.par;
       if (!el('rating').value) el('rating').value = (t.rating10 / 10).toFixed(1);
       if (!el('slope').value) el('slope').value = t.slope;
+      if (holes && t.pars && holes.empty('p')) holes.set('p', t.pars);
     } else {
       if (!el('par').value && info.par) el('par').value = info.par;
       const names = info.tees.map((x) => x.tee).filter(Boolean);
@@ -58,6 +69,7 @@ export function wireRoundFields(prefix) {
     const o = {};
     for (const k of FIELDS) o[k] = norm(el(k).value);
     if (el('note')) o.note = norm(el('note').value);
+    if (holes) { o.holeScores = holes.get('s'); o.holePars = holes.get('p'); }
     return o;
   }
 
@@ -70,6 +82,10 @@ export function wireRoundFields(prefix) {
     el('slope').value = r?.slope ?? '';
     el('score').value = r?.score ?? '';
     if (el('note')) el('note').value = r?.note || '';
+    if (holes) {
+      holes.set('s', r?.holes?.s); holes.set('p', r?.holes?.p);
+      el('holes-box').open = Boolean(r?.holes);
+    }
     showMissing = false;
     teeNote = '';
     markMissing();
@@ -82,6 +98,10 @@ export function wireRoundFields(prefix) {
     el('date').value = f.date || '';
     for (const k of ['course', 'tee', 'par', 'rating', 'slope', 'score']) el(k).value = f[k] || '';
     if (el('note')) el('note').value = f.note || '';
+    if (holes) {
+      holes.set('s', f.holeScores); holes.set('p', f.holePars);
+      el('holes-box').open = Boolean(f.holeScores);
+    }
     showMissing = true;
     autofill();
     markMissing();
@@ -95,6 +115,57 @@ export function wireRoundFields(prefix) {
   for (const k of ['par', 'rating', 'slope', 'score']) el(k).addEventListener('input', hint);
   for (const k of NEEDED) el(k).addEventListener('input', markMissing);
   return { read, fill, fillDraft, hint };
+}
+
+// The optional 18-hole grid: Out (1–9) and In (10–18), each with a Par row and a Score row.
+// Scores get the scorecard marks as you type (circle = birdie, square = bogey, ...).
+function holeGrid(box, onChange) {
+  const inputs = { s: [], p: [] };
+  const totals = { s: [], p: [] };
+  const input = (kind, i) => {
+    const x = h('input', {
+      class: `hole-${kind}`, inputmode: 'numeric', maxlength: 2, autocomplete: 'off',
+      'aria-label': `Hole ${i + 1} ${kind === 's' ? 'score' : 'par'}`,
+    });
+    x.addEventListener('input', () => { x.value = x.value.replace(/\D/g, ''); refresh(); onChange(); });
+    inputs[kind][i] = x;
+    return h('td', {}, x);
+  };
+  const half = (from, label) => {
+    const idx = [...Array(9).keys()].map((k) => k + from);
+    const tot = (kind) => { const c = h('td', { class: 'hole-total' }); totals[kind].push(c); return c; };
+    return h('table', { class: 'hole-grid' },
+      h('tr', {}, h('th', { text: 'Hole' }), ...idx.map((i) => h('th', { text: String(i + 1) })), h('th', { text: label })),
+      h('tr', {}, h('th', { text: 'Par' }), ...idx.map((i) => input('p', i)), tot('p')),
+      h('tr', {}, h('th', { text: 'Score' }), ...idx.map((i) => input('s', i)), tot('s')),
+    );
+  };
+  box.append(half(0, 'Out'), half(9, 'In'));
+
+  const nums = (kind) => inputs[kind].map((x) => Number(x.value) || 0);
+  function refresh() {
+    const s = nums('s'); const p = nums('p');
+    inputs.s.forEach((x, i) => { x.dataset.mark = s[i] && p[i] ? holeMark(s[i], p[i]) : ''; });
+    for (const kind of ['s', 'p']) {
+      const v = nums(kind);
+      totals[kind].forEach((c, half) => {
+        const part = v.slice(half * 9, half * 9 + 9);
+        c.textContent = part.every(Boolean) ? String(part.reduce((a, b) => a + b, 0)) : '';
+      });
+    }
+  }
+  const api = {
+    get: (kind) => inputs[kind].map((x) => x.value.trim()),
+    empty: (kind) => inputs[kind].every((x) => !x.value.trim()),
+    total: (kind) => { const v = nums(kind); return v.every(Boolean) ? v.reduce((a, b) => a + b, 0) : null; },
+    set(kind, values) {
+      const list = Array.isArray(values) ? values : String(values || '').split(/[\s,]+/).filter(Boolean);
+      inputs[kind].forEach((x, i) => { x.value = list.length === 18 ? String(list[i]) : ''; });
+      refresh();
+    },
+  };
+  refresh();
+  return api;
 }
 
 // Course names for the shared <datalist>, most played first.

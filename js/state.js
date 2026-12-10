@@ -15,7 +15,7 @@ import { call, hasApi, fetchSnapshot } from './api.js';
 import { get, set, read, store, readJson, storeJson, requirePin, setName } from './store.js';
 import { norm, keyOf, localDate } from './format.js';
 import {
-  handicap, playingIndex10, differential10, roundProblem, publicChallenge, challengeLine, addDays,
+  handicap, playingIndex10, differential10, roundProblem, cleanHoles, publicChallenge, challengeLine, addDays,
   courseKey, teeKey,
 } from '../worker/src/golf.js';
 
@@ -79,6 +79,11 @@ export function courseInfo(course, tee = '') {
   const tees = [];
   for (const r of all) {
     if (!tees.some((t) => teeKey(t.tee) === teeKey(r.tee))) tees.push({ tee: r.tee, par: r.par, rating10: r.rating10, slope: r.slope });
+  }
+  // Hole pars for each tee, from any round there that has them (so a hole-by-hole card fills its par row).
+  for (const x of tees) {
+    const withPars = all.find((r) => teeKey(r.tee) === teeKey(x.tee) && r.holes?.p);
+    x.pars = withPars ? withPars.holes.p : null;
   }
   const t = teeKey(tee);
   const match = t ? tees.find((x) => teeKey(x.tee) === t) : tees.length === 1 ? tees[0] : null;
@@ -389,5 +394,7 @@ export function localRound(x) {
   };
   const problem = roundProblem(r);
   if (problem) throw new Error(problem);
-  return { ...r, diff10: differential10(r.score, r.rating10, r.slope) };
+  const h = cleanHoles(x.holeScores, x.holePars, r.score, r.par);
+  if (h.error) throw new Error(h.error);
+  return { ...r, holes: h.holes, diff10: differential10(r.score, r.rating10, r.slope) };
 }

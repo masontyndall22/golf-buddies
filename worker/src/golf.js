@@ -113,6 +113,39 @@ export function roundProblem(r) {
   return '';
 }
 
+// ---------- Hole by hole (optional) ----------
+// holes = {s: [18 scores], p: [18 pars] | null}. Scores must add up to the round's total, and pars
+// (when given) to its par, so a misread screenshot can't slip in numbers that disagree.
+// Input arrays may hold numbers or numeric strings; '' / null anywhere means "not entered".
+export function cleanHoles(scores, pars, total, par) {
+  const list = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[\s,]+/)).map((x) => String(x ?? '').trim()).filter((x, i, a) => a.length !== 1 || x);
+  const s = list(scores);
+  if (!s.length || s.every((x) => x === '')) return { holes: null };
+  if (s.length !== 18 || s.some((x) => !/^\d{1,2}$/.test(x) || Number(x) < 1 || Number(x) > 15)) {
+    return { error: 'Hole scores need all 18 holes, each 1 to 15. Leave them all empty to skip.' };
+  }
+  const sn = s.map(Number);
+  const sum = sn.reduce((a, b) => a + b, 0);
+  if (Number.isFinite(total) && sum !== total) return { error: `The hole scores add up to ${sum}, but the total is ${total}.` };
+  const p = list(pars);
+  let pn = null;
+  if (p.length && !p.every((x) => x === '')) {
+    if (p.length !== 18 || p.some((x) => !/^[3-6]$/.test(x))) return { error: 'Hole pars need all 18 holes, each 3 to 6, or leave them all empty.' };
+    pn = p.map(Number);
+    const psum = pn.reduce((a, b) => a + b, 0);
+    if (Number.isFinite(par) && psum !== par) return { error: `The hole pars add up to ${psum}, but par is ${par}.` };
+  }
+  return { holes: { s: sn, p: pn } };
+}
+
+// How a hole went, for the scorecard marks: circle = birdie, double circle = eagle or better,
+// square = bogey, double square = double bogey or worse.
+export function holeMark(score, par) {
+  if (!par) return '';
+  const d = score - par;
+  return d <= -2 ? 'eagle' : d === -1 ? 'birdie' : d === 0 ? 'par' : d === 1 ? 'bogey' : 'double';
+}
+
 // Matching key for course names, so "Rivercut", "Rivercut Golf Course" and "RIVERCUT G.C. (Rivercut)"
 // count as the same course. Only for matching; the first spelling saved is the one shown.
 const COURSE_FILLER = /\b(the|golf|course|club|links|gc|g c|cc|c c|country|municipal|muni|public)\b/g;

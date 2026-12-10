@@ -82,3 +82,17 @@ assert.notEqual(g.courseKey('Torrey Pines South'), g.courseKey('Torrey Pines Nor
 assert.equal(g.courseKey('Golf Club'), 'golf club'); // all filler: falls back to the plain name
 assert.equal(g.teeKey('White Tees'), g.teeKey('white'));
 console.log('course matching tests passed');
+
+// Hole by hole (Mason's Rivercut card: 40 + 44 = 84, pars 36 + 36 = 72)
+const S = [3, 3, 5, 5, 5, 4, 4, 5, 6, 6, 5, 5, 4, 4, 4, 5, 4, 7];
+const P = [4, 3, 4, 4, 5, 3, 5, 4, 4, 5, 4, 4, 4, 4, 3, 4, 3, 5];
+assert.deepEqual(g.cleanHoles(S, P, 84, 72), { holes: { s: S, p: P } });
+assert.deepEqual(g.cleanHoles(S.join(','), '', 84, 72), { holes: { s: S, p: null } });
+assert.deepEqual(g.cleanHoles([], [], 84, 72), { holes: null });
+assert.deepEqual(g.cleanHoles(Array(18).fill(''), Array(18).fill(''), 84, 72), { holes: null });
+assert.match(g.cleanHoles(S, P, 85, 72).error, /add up to 84, but the total is 85/);
+assert.match(g.cleanHoles(S, P, 84, 71).error, /pars add up to 72, but par is 71/);
+assert.match(g.cleanHoles(S.slice(0, 9), '', 40, 72).error, /all 18/);
+assert.equal(g.holeMark(3, 4), 'birdie'); assert.equal(g.holeMark(3, 5), 'eagle'); assert.equal(g.holeMark(4, 4), 'par');
+assert.equal(g.holeMark(5, 4), 'bogey'); assert.equal(g.holeMark(7, 5), 'double'); assert.equal(g.holeMark(4, null), '');
+console.log('hole-by-hole tests passed');

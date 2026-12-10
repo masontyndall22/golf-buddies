@@ -18,6 +18,7 @@ export const playerApi = (p) => ({
 export const roundApi = (r) => ({
   id: r.id, playerId: r.player_id, date: r.played_on, course: r.course, tee: r.tee,
   par: r.par, rating10: r.rating10, slope: r.slope, score: r.score, diff10: r.diff10,
+  holes: r.holes ? JSON.parse(r.holes) : null,
   note: r.note, source: r.source, challengeId: r.challenge_id, addedBy: r.added_by, updated: r.updated_at,
 });
 

@@ -3,9 +3,10 @@ import { $, h, clear } from '../dom.js';
 import { get, subscribe, read, store } from '../store.js';
 import { meId, nameOf, friendIdsOf, handicapOf, startEditRound } from '../state.js';
 import { fmtDate, plural } from '../format.js';
-import { fmtIndex } from '../../worker/src/golf.js';
+import { fmtIndex, holeMark } from '../../worker/src/golf.js';
 import { go } from '../nav.js';
 
+const openCards = new Set(); // rounds whose scorecard is showing (kept across re-renders)
 let scope = read('feedScope') === 'everyone' ? 'everyone' : 'friends';
 
 const toPar = (r) => { const d = r.score - r.par; return d === 0 ? 'E' : d > 0 ? `+${d}` : String(d); };
@@ -16,19 +17,41 @@ function circle() {
   return new Set([me, ...friendIdsOf(me)]);
 }
 
+// 18Birdies-style card: circle = birdie, double circle = eagle, square = bogey, double square = double+.
+function scorecard(holes) {
+  const half = (from, label) => {
+    const idx = [...Array(9).keys()].map((k) => k + from);
+    const sum = (a) => a.slice(from, from + 9).reduce((x, y) => x + y, 0);
+    return h('table', { class: 'hole-grid is-card' },
+      h('tr', {}, h('th', { text: 'Hole' }), ...idx.map((i) => h('th', { text: String(i + 1) })), h('th', { text: label })),
+      holes.p ? h('tr', { class: 'par-row' }, h('th', { text: 'Par' }), ...idx.map((i) => h('td', { text: String(holes.p[i]) })), h('td', { class: 'hole-total', text: String(sum(holes.p)) })) : null,
+      h('tr', {}, h('th', { text: 'Score' }),
+        ...idx.map((i) => h('td', {}, h('span', { class: 'hole-score', 'data-mark': holes.p ? holeMark(holes.s[i], holes.p[i]) : '', text: String(holes.s[i]) }))),
+        h('td', { class: 'hole-total', text: String(sum(holes.s)) })),
+    );
+  };
+  return h('div', { class: 'scorecard' }, half(0, 'Out'), half(9, 'In'));
+}
+
 function row(r, me) {
   const mine = r.playerId === me;
+  const open = r.holes && openCards.has(r.id);
   return h('li', { class: 'item round' },
     h('div', { class: 'round-score' }, h('b', { text: String(r.score) }), h('span', { text: toPar(r) })),
     h('div', { class: 'round-main' },
       h('div', { class: 'item-title' }, nameOf(r.playerId), r.challengeId ? h('span', { class: 'badge-new', text: 'DUEL' }) : null),
       h('div', { class: 'item-note', text: `${r.course}${r.tee ? ` · ${r.tee}` : ''}` }),
       h('div', { class: 'item-meta', text: [fmtDate(r.date), `diff ${(r.diff10 / 10).toFixed(1)}`, r.note].filter(Boolean).join(' · ') }),
+      r.holes ? h('button', {
+        type: 'button', class: 'card-toggle', 'aria-expanded': open ? 'true' : 'false',
+        onclick: () => { if (openCards.has(r.id)) openCards.delete(r.id); else openCards.add(r.id); render(); },
+      }, open ? 'Hide scorecard' : 'Scorecard') : null,
     ),
     mine && !r.challengeId ? h('button', {
       type: 'button', class: 'item-edit', 'aria-label': `Edit round at ${r.course}`,
       onclick: () => { startEditRound(r.id); go('post'); },
     }, 'Edit') : null,
+    open ? scorecard(r.holes) : null,
   );
 }
 

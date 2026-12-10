@@ -92,6 +92,11 @@
           <label class="field"><span>Slope</span><input data-el="r-slope" inputmode="numeric" maxlength="3" placeholder="128"></label>
         </div>
         <p class="hint" data-el="r-hint"></p>
+        <details class="holes" data-el="r-holes-box">
+          <summary>Hole by hole <em>(optional)</em></summary>
+          <div data-el="r-holes"></div>
+          <p class="hint" data-el="r-holes-hint">Fill all 18 scores, or leave them all empty. The total fills in for you.</p>
+        </details>
         <label class="field"><span>Note <em>(optional)</em></span><input data-el="r-note" maxlength="140" autocomplete="off" placeholder="Birdie on 18!"></label>
         <p class="form-msg" data-el="form-msg" role="status"></p>
         <button class="btn-primary" type="submit" data-el="submit">Post Round</button>

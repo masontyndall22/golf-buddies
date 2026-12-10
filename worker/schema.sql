@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS rounds (
   score         INTEGER NOT NULL CHECK (score BETWEEN 50 AND 200),
   diff10        INTEGER NOT NULL,                 -- WHS score differential, tenths
   note          TEXT    NOT NULL DEFAULT '',
+  holes         TEXT,                             -- optional JSON {s:[18 scores], p:[18 pars]|null}
   source        TEXT    NOT NULL DEFAULT 'manual', -- manual | csv | challenge
   round_key     TEXT    NOT NULL UNIQUE,          -- player|date|course|score: refuses double imports
   challenge_id  INTEGER REFERENCES challenges(id) ON DELETE SET NULL,

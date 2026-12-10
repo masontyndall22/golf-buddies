@@ -16,7 +16,7 @@ const req = (body) => new Request('http://x/api/scan', { method: 'POST', body: J
 const res = await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'data:image/jpeg;base64,QUJD', mediaType: 'image/jpeg' }), env);
 const out = await res.json();
 assert.equal(out.ok, true);
-assert.deepEqual(out.draft, { date: '2026-12-06', course: 'Rancho Park', tee: 'White', par: '71', rating: '', slope: '', score: '85', note: '1 birdie' });
+assert.deepEqual(out.draft, { date: '2026-12-06', course: 'Rancho Park', tee: 'White', par: '71', rating: '', slope: '', score: '85', holeScores: '', holePars: '', note: '1 birdie' });
 assert.equal(sent.url, 'https://api.anthropic.com/v1/messages');
 assert.equal(sent.init.headers['x-api-key'], 'test-key');
 assert.equal(sent.body.model, 'claude-opus-5-5');
@@ -31,7 +31,7 @@ await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD
 
 // Junk values are dropped, not passed on
 assert.deepEqual(cleanDraft({ date: 'Dec 6', course: ' Pebble  Beach ', par: '+13', rating: '72.15', slope: '1300', score: '85 ' }),
-  { date: '', course: 'Pebble Beach', tee: '', par: '', rating: '', slope: '', score: '85', note: '' });
+  { date: '', course: 'Pebble Beach', tee: '', par: '', rating: '', slope: '', score: '85', holeScores: '', holePars: '', note: '' });
 console.log('all scan tests passed');
 
 // Free path: Workers AI binding (no Anthropic key)
@@ -52,7 +52,7 @@ console.log('workers ai tests passed');
 // Real-world shape: 18Birdies round card (Rivercut, 10/17/2026, Tee: White 6019 Yds, To Par +12, Gross 84,
 // and a "Par 4" stat that counts holes parred). Whatever the model reads, the draft must come out right.
 assert.deepEqual(cleanDraft({ date: '10/17/2026', course: 'Rivercut Golf Course', tee: 'White 6019 Yds', par: '4', toPar: '+12', rating: '', slope: '', score: '84', note: '2 birdies' }),
-  { date: '2026-10-17', course: 'Rivercut Golf Course', tee: 'White', par: '72', rating: '', slope: '', score: '84', note: '2 birdies' });
+  { date: '2026-10-17', course: 'Rivercut Golf Course', tee: 'White', par: '72', rating: '', slope: '', score: '84', holeScores: '', holePars: '', note: '2 birdies' });
 assert.equal(cleanDraft({ par: '71', toPar: '+12', score: '84' }).par, '72');      // screen maths wins
 assert.equal(cleanDraft({ par: '', toPar: 'E', score: '72' }).par, '72');
 assert.equal(cleanDraft({ par: '72', toPar: '', score: '84' }).par, '72');          // no to-par: keep read par
@@ -63,8 +63,24 @@ console.log('18Birdies-shape tests passed');
 // Second 18Birdies screen: "Rivercut Golf Course (Rivercut)", "Tee White 601...", "Course Rating/Slope 70.1/120",
 // "Course Par 72", "TOT 84".
 assert.deepEqual(cleanDraft({ date: '10/17/2026', course: 'Rivercut Golf Course (Rivercut)', tee: 'White 601...', par: '72', toPar: '', rating: '70.1/120', slope: '', score: '84', note: '' }),
-  { date: '2026-10-17', course: 'Rivercut Golf Course', tee: 'White', par: '72', rating: '70.1', slope: '120', score: '84', note: '' });
+  { date: '2026-10-17', course: 'Rivercut Golf Course', tee: 'White', par: '72', rating: '70.1', slope: '120', score: '84', holeScores: '', holePars: '', note: '' });
 assert.equal(cleanDraft({ tee: 'White 601…' }).tee, 'White');
 assert.equal(cleanDraft({ tee: 'Blue 2' }).tee, 'Blue');            // known trade-off: a trailing number is treated as yardage
 assert.equal(cleanDraft({ rating: '70.1', slope: '120' }).slope, '120');
 console.log('second 18Birdies screen tests passed');
+
+// Hole by hole (the same 18Birdies scorecard): scores in order, pars worked out from circles/squares.
+const S = '3,3,5,5,5,4,4,5,6,6,5,5,4,4,4,5,4,7';
+const P = '4,3,4,4,5,3,5,4,4,5,4,4,4,4,3,4,3,5';
+let d = cleanDraft({ course: 'Rivercut', score: '84', par: '72', holeScores: S, holePars: P });
+assert.equal(d.holeScores, S); assert.equal(d.holePars, P);
+d = cleanDraft({ course: 'Rivercut', score: '', par: '', holeScores: S, holePars: P });
+assert.equal(d.score, '84'); assert.equal(d.par, '72');                              // totals from the holes
+d = cleanDraft({ score: '85', holeScores: S, holePars: P });
+assert.equal(d.holeScores, ''); assert.equal(d.holePars, ''); assert.equal(d.score, '85'); // don't add up: dropped
+d = cleanDraft({ score: '84', par: '71', holeScores: S, holePars: P });
+assert.equal(d.holeScores, S); assert.equal(d.holePars, '');                         // bad pars only drop pars
+d = cleanDraft({ score: '84', holeScores: [3,3,5,5,5,4,4,5,6,6,5,5,4,4,4,5,4,7], holePars: '' });
+assert.equal(d.holeScores, S);                                                       // arrays are fine too
+assert.equal(cleanDraft({ score: '84', holeScores: '3,3,5' }).holeScores, '');        // 9 numbers: ignored
+console.log('hole-by-hole scan tests passed');
