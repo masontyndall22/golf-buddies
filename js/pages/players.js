@@ -37,7 +37,7 @@ async function onProfile(e) {
     const id = makingNew ? null : meId();
     await savePlayer(entry, id);
     makingNew = false;
-    toast(id ? 'Profile saved' : 'Welcome to Golf Buddies');
+    toast(id ? 'Profile saved' : 'Welcome to DropZone');
     msg('');
     fillProfile();
   } catch (err) {

@@ -1,4 +1,4 @@
-// APP FILE: Golf Buddies data + actions. The only place app data changes (CLAUDE.md rule 1).
+// APP FILE: DropZone data + actions. The only place app data changes (CLAUDE.md rule 1).
 // Pages read with get() and react with subscribe() from store.js.
 //
 // App state:

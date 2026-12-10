@@ -38,7 +38,7 @@ export async function scanRoute(m, path, request, env) {
     const who = norm(body.player || body.playerId);
     const player = await env.DB.prepare('SELECT id, name FROM players WHERE name_key = ? OR id = ?')
       .bind(keyOf(who), Number(who) || 0).first();
-    if (!player) fail(400, `No player called “${who}”. Use your name exactly as it is in Golf Buddies.`);
+    if (!player) fail(400, `No player called “${who}”. Use your name exactly as it is in DropZone.`);
     const draft = await readScorecard(env, body);
     const t = now();
     await env.DB.batch([
@@ -46,7 +46,7 @@ export async function scanRoute(m, path, request, env) {
       env.DB.prepare('INSERT INTO drafts (player_id, fields, created_at) VALUES (?, ?, ?)').bind(player.id, JSON.stringify(draft), t),
     ]);
     const bits = [draft.score && `${draft.score}`, draft.course].filter(Boolean).join(' at ');
-    return json({ ok: true, message: `Got it${bits ? `: ${bits}` : ''}. Open Golf Buddies → Post to check it and post it.` });
+    return json({ ok: true, message: `Got it${bits ? `: ${bits}` : ''}. Open DropZone → Post to check it and post it.` });
   }
 
   if (m === 'POST' && path === '/api/inbox/list') {

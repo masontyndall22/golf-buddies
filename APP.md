@@ -3,7 +3,7 @@
 <!-- APP FILE. Claude reads it at the start of every chat, so anything you'd otherwise have to
      re-explain belongs here. Keep it short. -->
 
-- **Name:** Golf Buddies
+- **Name:** DropZone (repo, Worker and database keep the golf-buddies slug)
 - **Live site:** https://masontyndall22.github.io/golf-buddies/
 - **Worker:** https://golf-buddies-api.REPLACE_ME.workers.dev
 - **Database:** golf-buddies-db (Cloudflare D1)
@@ -53,7 +53,7 @@
   when the optional `ANTHROPIC_API_KEY` secret is set. One-time step for the free model: Cloudflare
   dashboard → AI → Workers AI → Playground → llama-3.2-11b-vision-instruct → send `agree` (Meta licence).
   Rating/slope/par that aren't on the screenshot come from earlier rounds at that course.
-- **iPhone Shortcut** (iOS can't put a web app in the Share menu): Share → Golf Buddies posts the image to
+- **iPhone Shortcut** (iOS can't put a web app in the Share menu): Share → DropZone posts the image to
   `/api/inbox` with the PIN and player name; it waits in the `drafts` table and shows at the top of Post
   ("From your Shortcut") for that player to Review or Discard. Setup steps are in the app (Post tab).
 - **Not available, shown as such in the app (js/importers.js):** Garmin (Golf API is licensed

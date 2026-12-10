@@ -2,7 +2,7 @@
 // Site settings. Nothing here is secret: the repo and site are public.
 
 // Shown in the header, push notifications and toasts. Also change <title>, manifest.json and sw.js.
-export const APP_NAME = 'Golf Buddies';
+export const APP_NAME = 'DropZone';
 
 // Finishes the sentence "Get a notification ___." in Settings and the banner.
 export const PUSH_WHAT_FOR = 'when a friend posts a round or a challenge moves';

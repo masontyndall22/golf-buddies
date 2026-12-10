@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#0c1310">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Golf Buddies">
-  <title>Golf Buddies</title>
+  <meta name="apple-mobile-web-app-title" content="DropZone">
+  <title>DropZone</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png">
@@ -20,7 +20,7 @@
   <header class="topbar">
     <div class="brandmark">
       <img class="logo" src="icons/icon-192.png" alt="" width="32" height="32">
-      <span data-el="app-name">Golf Buddies</span>
+      <span data-el="app-name">DropZone</span>
     </div>
     <div class="topbar-right">
       <div class="topbar-stat" data-el="headline-stat"></div>
@@ -119,9 +119,9 @@
 
       <details class="card shortcut-help">
         <summary>Share straight from Garmin, TheGrint or 18Birdies (iPhone Shortcut)</summary>
-        <p class="fine">Set this up once. Then screenshot a round, tap Share → <b>Golf Buddies</b>, and it lands at the top of this page to check.</p>
+        <p class="fine">Set this up once. Then screenshot a round, tap Share → <b>DropZone</b>, and it lands at the top of this page to check.</p>
         <ol class="steps">
-          <li>Open the <b>Shortcuts</b> app → <b>+</b> → name it <b>Golf Buddies</b>. Tap the <b>ⓘ</b> → turn on <b>Show in Share Sheet</b>, and set it to receive <b>Images</b>.</li>
+          <li>Open the <b>Shortcuts</b> app → <b>+</b> → name it <b>DropZone</b>. Tap the <b>ⓘ</b> → turn on <b>Show in Share Sheet</b>, and set it to receive <b>Images</b>.</li>
           <li>Add <b>Convert Image</b> → JPEG. Then <b>Resize Image</b> → width 1500. Then <b>Base64 Encode</b>.</li>
           <li>Add <b>Get Contents of URL</b>: URL <code data-el="shortcut-url">(set up the server first)</code>, Method <b>POST</b>, Request Body <b>JSON</b> with:
             <code>pin</code> = your PIN, <code>player</code> = <b data-el="shortcut-name">your name</b>, <code>mediaType</code> = <code>image/jpeg</code>, <code>image</code> = <b>Base64 Encoded</b>.</li>

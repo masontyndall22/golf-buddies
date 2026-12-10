@@ -24,7 +24,7 @@ export async function playersRoute(m, path, request, env, ctx) {
       `INSERT INTO players (name, name_key, home_course, manual_index10, created_on, updated_at)
        VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
     ).bind(p.name, keyOf(p.name), p.homeCourse, p.manualIndex10, t.slice(0, 10), t).first();
-    ctx.waitUntil(notifyAll(env, { title: `${row.name} joined Golf Buddies`, body: 'Add them as a friend to follow their scores.', url: './#players', tag: `player-${row.id}` }, body.endpoint));
+    ctx.waitUntil(notifyAll(env, { title: `${row.name} joined DropZone`, body: 'Add them as a friend to follow their scores.', url: './#players', tag: `player-${row.id}` }, body.endpoint));
     return json({ ok: true, saved: { id: row.id }, ...(await snapshot(env)) }, 201);
   }
 

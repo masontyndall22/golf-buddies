@@ -4,8 +4,8 @@
 //  1. Bump VERSION on EVERY front-end change (any file in SHELL), or installed phones keep the old copy.
 //  2. Every file the app loads must be listed in SHELL, or the app breaks offline.
 //  3. A missing SHELL file makes install fail completely, so keep this list exact.
-const VERSION = 'golf-buddies-v5';
-const APP_NAME = 'Golf Buddies'; // default notification title
+const VERSION = 'golf-buddies-v6';
+const APP_NAME = 'DropZone'; // default notification title
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.json',
   'js/app.js', 'js/config.js', 'js/dom.js', 'js/format.js', 'js/nav.js',

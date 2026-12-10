@@ -184,7 +184,7 @@ function renderInbox() {
 
 function renderShortcutHelp() {
   $('shortcut-url').textContent = API_BASE ? `${API_BASE.replace(/\/+$/, '')}/api/inbox` : '(set up the server first)';
-  $('shortcut-name').textContent = playerById(meId())?.name || 'your name in Golf Buddies';
+  $('shortcut-name').textContent = playerById(meId())?.name || 'your name in DropZone';
 }
 
 export function initPost() {

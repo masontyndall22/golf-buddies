@@ -1,6 +1,6 @@
 {
-  "name": "Golf Buddies",
-  "short_name": "Golf Buddies",
+  "name": "DropZone",
+  "short_name": "DropZone",
   "description": "Share golf scores with friends, keep a handicap, and settle net-score challenges.",
   "start_url": "./#feed",
   "scope": "./",
