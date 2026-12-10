@@ -59,3 +59,12 @@ assert.equal(cleanDraft({ par: '72', toPar: '', score: '84' }).par, '72');      
 assert.equal(cleanDraft({ tee: 'Tee: Blue - 6,512 yards' }).tee, 'Blue');
 assert.equal(cleanDraft({ date: '6/2/26' }).date, '2026-06-02');
 console.log('18Birdies-shape tests passed');
+
+// Second 18Birdies screen: "Rivercut Golf Course (Rivercut)", "Tee White 601...", "Course Rating/Slope 70.1/120",
+// "Course Par 72", "TOT 84".
+assert.deepEqual(cleanDraft({ date: '10/17/2026', course: 'Rivercut Golf Course (Rivercut)', tee: 'White 601...', par: '72', toPar: '', rating: '70.1/120', slope: '', score: '84', note: '' }),
+  { date: '2026-10-17', course: 'Rivercut Golf Course', tee: 'White', par: '72', rating: '70.1', slope: '120', score: '84', note: '' });
+assert.equal(cleanDraft({ tee: 'White 601…' }).tee, 'White');
+assert.equal(cleanDraft({ tee: 'Blue 2' }).tee, 'Blue');            // known trade-off: a trailing number is treated as yardage
+assert.equal(cleanDraft({ rating: '70.1', slope: '120' }).slope, '120');
+console.log('second 18Birdies screen tests passed');

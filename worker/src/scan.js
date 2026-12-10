@@ -160,9 +160,9 @@ Fill each field as a string, or "" when it isn't shown. Never guess a number tha
 - tee: just the tee name or colour, e.g. "White" (drop yardage like "6019 Yds").
 - par: the COURSE's total par for 18 holes, usually 70–72. Careful: a stat such as "Par 4" or "Pars: 4" next to "Birdies" counts holes the player parred; it is NOT course par. If course par isn't shown, return "".
 - toPar: the score relative to par if shown, e.g. "+12", "-1" or "E".
-- rating: Course Rating with one decimal, e.g. "71.4". Only if shown.
+- rating: Course Rating with one decimal, e.g. "71.4". Only if shown. Often shown together as "Course Rating/Slope 70.1/120": rating "70.1", slope "120".
 - slope: Slope Rating, e.g. "128". Only if shown.
-- score: total gross strokes for 18 holes, e.g. "84". If a "Gross" number is shown, use it. Never use the to-par number or a net score. If only hole-by-hole scores are shown, add up all 18.
+- score: total gross strokes for 18 holes, e.g. "84". If a "Gross" or "TOT" total is shown, use it. Never use the to-par number or a net score. If only hole-by-hole scores are shown, add up all 18.
 - note: anything a golfer would brag about that's clearly shown (e.g. "2 birdies"), else "".
 If only 9 holes were played, return "" for score and say "9 holes only" in note.`;
 
@@ -183,13 +183,20 @@ export function cleanDraft(d) {
   let date = s('date', 10);
   const us = date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
   if (us) date = `${us[3].length === 2 ? `20${us[3]}` : us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`;
+  // "70.1/120" in one field (18Birdies shows "Course Rating/Slope") -> rating + slope.
+  let rating = s('rating', 12);
+  let slope = s('slope', 6);
+  const pair = rating.match(/^(\d{2}(?:\.\d)?)\s*\/\s*(\d{2,3})$/);
+  if (pair) { rating = pair[1]; if (!/^\d{2,3}$/.test(slope)) slope = pair[2]; }
   return {
     date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
-    course: s('course', 60),
-    tee: s('tee', 40).replace(/\s*[-:·,]?\s*\d[\d,]*\s*(yds?|yards?|m|meters?)\b.*$/i, '').replace(/^tees?:\s*/i, '').slice(0, 20),
+    // Same course must read the same each time (for autofill): drop a trailing "(Rivercut)"-style suffix.
+    course: s('course', 80).replace(/\s*\([^)]*\)\s*$/, '').slice(0, 60),
+    // "White 6019 Yds", "Tee: Blue - 6,512 yards", "White 601…" (cut off on screen) -> the tee name only.
+    tee: s('tee', 40).replace(/^tees?:\s*/i, '').replace(/\s*[-:·,]?\s*\d[\d,]*\s*((yds?|yards?|m|meters?)\b.*|(\.{2,}|…))?$/i, '').slice(0, 20),
     par,
-    rating: num('rating', /^\d{2}(\.\d)?$/),
-    slope: num('slope', /^\d{2,3}$/),
+    rating: /^\d{2}(\.\d)?$/.test(rating) ? rating : '',
+    slope: /^\d{2,3}$/.test(slope) ? slope : '',
     score,
     note: s('note', 140),
   };
