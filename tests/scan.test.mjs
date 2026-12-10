@@ -48,3 +48,14 @@ await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD
 await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), aiEnv(new Error("5016: Prior to using this model, you must submit the prompt 'agree'"))), (e) => e.status === 503 && /agree/.test(e.message));
 await assert.rejects(scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), { APP_PIN: '1' }), { status: 503 });
 console.log('workers ai tests passed');
+
+// Real-world shape: 18Birdies round card (Rivercut, 10/17/2026, Tee: White 6019 Yds, To Par +12, Gross 84,
+// and a "Par 4" stat that counts holes parred). Whatever the model reads, the draft must come out right.
+assert.deepEqual(cleanDraft({ date: '10/17/2026', course: 'Rivercut Golf Course', tee: 'White 6019 Yds', par: '4', toPar: '+12', rating: '', slope: '', score: '84', note: '2 birdies' }),
+  { date: '2026-10-17', course: 'Rivercut Golf Course', tee: 'White', par: '72', rating: '', slope: '', score: '84', note: '2 birdies' });
+assert.equal(cleanDraft({ par: '71', toPar: '+12', score: '84' }).par, '72');      // screen maths wins
+assert.equal(cleanDraft({ par: '', toPar: 'E', score: '72' }).par, '72');
+assert.equal(cleanDraft({ par: '72', toPar: '', score: '84' }).par, '72');          // no to-par: keep read par
+assert.equal(cleanDraft({ tee: 'Tee: Blue - 6,512 yards' }).tee, 'Blue');
+assert.equal(cleanDraft({ date: '6/2/26' }).date, '2026-06-02');
+console.log('18Birdies-shape tests passed');

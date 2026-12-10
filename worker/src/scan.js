@@ -20,7 +20,8 @@ const MODEL = 'claude-opus-5-5';
 const CF_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
 const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_B64 = 6_800_000; // ≈ 5 MB of image
-const FIELDS = ['date', 'course', 'tee', 'par', 'rating', 'slope', 'score', 'note'];
+// toPar is only asked of the model (it's how 18Birdies shows par); cleanDraft turns it into par.
+const FIELDS = ['date', 'course', 'tee', 'par', 'toPar', 'rating', 'slope', 'score', 'note'];
 
 export async function scanRoute(m, path, request, env) {
   if (m === 'POST' && path === '/api/scan') {
@@ -154,13 +155,14 @@ async function readWithWorkersAi(env, image, mediaType) {
 const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
 
 Fill each field as a string, or "" when it isn't shown. Never guess a number that isn't visible.
-- date: YYYY-MM-DD. Today is ${today}; if the year isn't shown, use the most recent date that isn't in the future.
-- course: course name as shown (drop the city).
-- tee: tee name or colour, e.g. "Blue".
-- par: total par for 18 holes, e.g. "72".
+- date: YYYY-MM-DD. Dates on screen are usually US style (10/17/2026 = 2026-10-17). Today is ${today}; if the year isn't shown, use the most recent date that isn't in the future.
+- course: the course name as shown, e.g. "Rivercut Golf Course" (drop the city).
+- tee: just the tee name or colour, e.g. "White" (drop yardage like "6019 Yds").
+- par: the COURSE's total par for 18 holes, usually 70–72. Careful: a stat such as "Par 4" or "Pars: 4" next to "Birdies" counts holes the player parred; it is NOT course par. If course par isn't shown, return "".
+- toPar: the score relative to par if shown, e.g. "+12", "-1" or "E".
 - rating: Course Rating with one decimal, e.g. "71.4". Only if shown.
 - slope: Slope Rating, e.g. "128". Only if shown.
-- score: total gross strokes for 18 holes, e.g. "88" (not the score relative to par, not net).
+- score: total gross strokes for 18 holes, e.g. "84". If a "Gross" number is shown, use it. Never use the to-par number or a net score. If only hole-by-hole scores are shown, add up all 18.
 - note: anything a golfer would brag about that's clearly shown (e.g. "2 birdies"), else "".
 If only 9 holes were played, return "" for score and say "9 holes only" in note.`;
 
@@ -168,14 +170,27 @@ If only 9 holes were played, return "" for score and say "9 holes only" in note.
 export function cleanDraft(d) {
   const s = (k, max) => norm(d?.[k]).slice(0, max);
   const num = (k, re) => (re.test(s(k, 6)) ? s(k, 6) : '');
+  const score = num('score', /^\d{2,3}$/);
+  // Course par must look like 18-hole par (a stat like "Par 4" = holes parred is dropped).
+  // Gross minus to-par is what the screen itself says par is, so it wins over a read "par" value.
+  let par = num('par', /^\d{2}$/);
+  if (par && (Number(par) < 54 || Number(par) > 80)) par = '';
+  const toPar = s('toPar', 4).toUpperCase();
+  if (score && /^([+-]?\d{1,2}|E)$/.test(toPar)) {
+    const p = Number(score) - (toPar === 'E' ? 0 : Number(toPar));
+    if (p >= 54 && p <= 80) par = String(p);
+  }
+  let date = s('date', 10);
+  const us = date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (us) date = `${us[3].length === 2 ? `20${us[3]}` : us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`;
   return {
-    date: /^\d{4}-\d{2}-\d{2}$/.test(s('date', 10)) ? s('date', 10) : '',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
     course: s('course', 60),
-    tee: s('tee', 20),
-    par: num('par', /^\d{2}$/),
+    tee: s('tee', 40).replace(/\s*[-:·,]?\s*\d[\d,]*\s*(yds?|yards?|m|meters?)\b.*$/i, '').replace(/^tees?:\s*/i, '').slice(0, 20),
+    par,
     rating: num('rating', /^\d{2}(\.\d)?$/),
     slope: num('slope', /^\d{2,3}$/),
-    score: num('score', /^\d{2,3}$/),
+    score,
     note: s('note', 140),
   };
 }
