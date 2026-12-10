@@ -1,23 +1,23 @@
 # Cloudflare Worker config. No secrets in this file: it is committed to a public repo.
 # Placeholder values are filled in once per app (TEMPLATE.md, step 3). This file is APP-OWNED:
 # never overwrite an app's copy with the template's when pulling shell updates.
-name = "REPLACE_ME-api"
+name = "golf-buddies-api"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
 [vars]
-APP_NAME = "Template App"
+APP_NAME = "Golf Buddies"
 # Comma-separated sites allowed to call the API. ORIGIN ONLY: scheme + host (+ port), no path.
 #   right: "https://masontyndall22.github.io"
 #   wrong: "https://masontyndall22.github.io/my-app/"
 # Add ",http://localhost:8080" while testing locally.
-ALLOWED_ORIGINS = "https://REPLACE_ME.github.io"
+ALLOWED_ORIGINS = "https://masontyndall22.github.io"
 VAPID_SUBJECT = "https://github.com/"   # a URL or mailto: push services can use to reach you
 
 [[d1_databases]]
 binding = "DB"
-database_name = "REPLACE_ME-db"
-database_id = "REPLACE_ME"              # printed by: npx wrangler d1 create REPLACE_ME-db
+database_name = "golf-buddies-db"
+database_id = "REPLACE_ME"              # printed by: npx wrangler d1 create golf-buddies-db
 
 # Secrets (set with `npx wrangler secret put NAME`, typed at the prompt, never in this file):
 #   APP_PIN            PIN the app asks for before saving (letters/numbers, case-sensitive)

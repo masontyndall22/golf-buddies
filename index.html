@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0d10">
+  <meta name="theme-color" content="#0c1310">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Template App">
-  <title>Template App</title>
+  <meta name="apple-mobile-web-app-title" content="Golf Buddies">
+  <title>Golf Buddies</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png">
@@ -20,7 +20,7 @@
   <header class="topbar">
     <div class="brandmark">
       <img class="logo" src="icons/icon-192.png" alt="" width="32" height="32">
-      <span data-el="app-name">Template App</span>
+      <span data-el="app-name">Golf Buddies</span>
     </div>
     <div class="topbar-right">
       <div class="topbar-stat" data-el="headline-stat"></div>
@@ -31,62 +31,148 @@
   </header>
 
   <main>
-    <!-- LIST (page id "list"; must match ROUTES in js/nav.js and the tab below) -->
-    <section class="page" data-page="list">
+    <!-- FEED (first tab = default page) -->
+    <section class="page" data-page="feed">
       <div class="page-head">
-        <h1>Items</h1>
-        <p class="sub" data-el="list-sub">Loading…</p>
+        <h1>Feed</h1>
+        <p class="sub" data-el="feed-sub">Loading…</p>
       </div>
       <div class="alert-banner" data-el="alert-banner" hidden>
-        <p data-el="alert-banner-text">Get a notification when something new is added.</p>
+        <p data-el="alert-banner-text">Get a notification when a friend posts a score.</p>
         <div class="alert-banner-actions">
           <button type="button" class="btn-ghost" data-el="alert-banner-on">Turn on</button>
           <button type="button" class="btn-link" data-el="alert-banner-dismiss">Not now</button>
         </div>
       </div>
+      <div class="card setup" data-el="feed-setup" hidden>
+        <p><b>Who are you?</b> Make your golfer profile (or pick it if a friend already made it) so your scores and handicap are yours.</p>
+        <a class="btn-ghost" href="#players">Set up my profile</a>
+      </div>
+      <ul class="hcp-strip" data-el="hcp-strip" aria-label="Handicaps"></ul>
       <div class="toolbar">
-        <input type="search" class="search" data-el="search" placeholder="Search" autocomplete="off">
-        <select class="sort" data-el="sort" aria-label="Sort">
-          <option value="recent">Newest</option>
-          <option value="name">A–Z</option>
+        <select class="sort grow" data-el="feed-scope" aria-label="Whose rounds">
+          <option value="friends">Me and my friends</option>
+          <option value="everyone">Everyone</option>
         </select>
       </div>
-      <ul data-el="item-list" class="item-list"></ul>
+      <ul data-el="feed-list" class="item-list"></ul>
     </section>
 
-    <!-- ADD / EDIT -->
-    <section class="page" data-page="add" hidden>
+    <!-- POST A ROUND + IMPORT -->
+    <section class="page" data-page="post" hidden>
       <div class="page-head">
-        <h1 data-el="form-title">Add an Item</h1>
-        <p class="sub">To change one, tap Edit in the list.</p>
+        <h1 data-el="round-form-title">Post a Round</h1>
+        <p class="sub">18 holes. Rating and slope are on the scorecard for the tees you played.</p>
       </div>
       <div class="edit-banner" data-el="edit-banner" hidden>
         <span>Editing <b data-el="edit-label"></b></span>
         <button type="button" class="btn-link" data-el="edit-cancel">Cancel</button>
       </div>
-      <form class="card form" data-el="item-form" novalidate>
+      <form class="card form" data-el="round-form" novalidate>
+        <div class="row-2">
+          <label class="field"><span>Date</span><input type="date" data-el="r-date"></label>
+          <label class="field"><span>Score</span><input data-el="r-score" inputmode="numeric" maxlength="3" placeholder="e.g. 88"></label>
+        </div>
         <label class="field">
-          <span>Title</span>
-          <input data-el="title" maxlength="80" autocomplete="off" autocapitalize="sentences" placeholder="What is it?">
+          <span>Course</span>
+          <input data-el="r-course" maxlength="60" autocomplete="off" autocapitalize="words" list="course-list" placeholder="e.g. Torrey Pines South">
+          <datalist id="course-list" data-el="course-list"></datalist>
         </label>
-        <p class="hint" data-el="title-hint"></p>
-        <label class="field">
-          <span>Note <em>(optional)</em></span>
-          <input data-el="note" maxlength="280" autocomplete="off" placeholder="Anything worth remembering">
-        </label>
+        <label class="field"><span>Tees <em>(optional)</em></span><input data-el="r-tee" maxlength="20" autocomplete="off" autocapitalize="words" placeholder="e.g. Blue"></label>
+        <div class="row-3">
+          <label class="field"><span>Par</span><input data-el="r-par" inputmode="numeric" maxlength="2" placeholder="72"></label>
+          <label class="field"><span>Rating</span><input data-el="r-rating" inputmode="decimal" maxlength="4" placeholder="71.4"></label>
+          <label class="field"><span>Slope</span><input data-el="r-slope" inputmode="numeric" maxlength="3" placeholder="128"></label>
+        </div>
+        <p class="hint" data-el="r-hint"></p>
+        <label class="field"><span>Note <em>(optional)</em></span><input data-el="r-note" maxlength="140" autocomplete="off" placeholder="Birdie on 18!"></label>
         <p class="form-msg" data-el="form-msg" role="status"></p>
-        <button class="btn-primary" type="submit" data-el="submit">Save</button>
+        <button class="btn-primary" type="submit" data-el="submit">Post Round</button>
         <button class="btn-danger" type="button" data-el="delete" hidden>Delete</button>
       </form>
+
+      <section class="card">
+        <h2 class="card-title">Import rounds</h2>
+        <ul class="importers" data-el="importer-list"></ul>
+        <div class="import-box" data-el="import-box" hidden>
+          <label class="field">
+            <span>CSV file</span>
+            <input type="file" data-el="import-file" accept=".csv,text/csv,text/plain">
+          </label>
+          <p class="fine">Columns: date, course, tee, par, rating, slope, score, note. <a href="rounds-template.csv" download>Download a blank template</a>.</p>
+          <p class="form-msg" data-el="import-msg" role="status"></p>
+          <button type="button" class="btn-ghost" data-el="import-go" hidden>Import</button>
+        </div>
+      </section>
+    </section>
+
+    <!-- CHALLENGES -->
+    <section class="page" data-page="duels" hidden>
+      <div class="page-head">
+        <h1>Challenges</h1>
+        <p class="sub">Play anywhere, around the same time. Handicaps level it out, and scores stay hidden until you both post.</p>
+      </div>
+      <form class="card form" data-el="duel-form" novalidate>
+        <h2 class="card-title">New challenge</h2>
+        <label class="field"><span>Challenge</span><select data-el="d-opponent"></select></label>
+        <label class="field"><span>Play by</span><input type="date" data-el="d-playby"></label>
+        <label class="field"><span>Trash talk <em>(optional)</em></span><input data-el="d-note" maxlength="140" autocomplete="off" placeholder="Loser buys lunch"></label>
+        <p class="form-msg" data-el="duel-msg" role="status"></p>
+        <button class="btn-primary" type="submit" data-el="duel-submit">Send Challenge</button>
+      </form>
+      <ul data-el="duel-list" class="item-list"></ul>
+
+      <!-- Moved into a challenge card when "Post my score" is tapped. -->
+      <form class="form duel-score" data-el="score-form" novalidate hidden>
+        <div class="row-2">
+          <label class="field"><span>Date</span><input type="date" data-el="s-date"></label>
+          <label class="field"><span>Score</span><input data-el="s-score" inputmode="numeric" maxlength="3" placeholder="e.g. 88"></label>
+        </div>
+        <label class="field"><span>Course</span><input data-el="s-course" maxlength="60" autocomplete="off" autocapitalize="words" list="course-list"></label>
+        <label class="field"><span>Tees <em>(optional)</em></span><input data-el="s-tee" maxlength="20" autocomplete="off" autocapitalize="words"></label>
+        <div class="row-3">
+          <label class="field"><span>Par</span><input data-el="s-par" inputmode="numeric" maxlength="2"></label>
+          <label class="field"><span>Rating</span><input data-el="s-rating" inputmode="decimal" maxlength="4"></label>
+          <label class="field"><span>Slope</span><input data-el="s-slope" inputmode="numeric" maxlength="3"></label>
+        </div>
+        <p class="hint" data-el="s-hint"></p>
+        <p class="form-msg" data-el="score-msg" role="status"></p>
+        <button class="btn-primary" type="submit" data-el="score-submit">Lock In Score</button>
+        <button class="btn-link" type="button" data-el="score-cancel">Cancel</button>
+      </form>
+    </section>
+
+    <!-- PLAYERS + MY PROFILE -->
+    <section class="page" data-page="players" hidden>
+      <div class="page-head">
+        <h1>Players</h1>
+        <p class="sub" data-el="players-sub">Your profile, your friends and everyone’s handicap.</p>
+      </div>
+      <form class="card form" data-el="profile-form" novalidate>
+        <h2 class="card-title" data-el="profile-title">Create your profile</h2>
+        <label class="field"><span>Name</span><input data-el="p-name" maxlength="24" autocomplete="off" autocapitalize="words" placeholder="e.g. Sam"></label>
+        <label class="field"><span>Home course <em>(optional)</em></span><input data-el="p-home" maxlength="60" autocomplete="off" autocapitalize="words"></label>
+        <label class="field"><span>Starting index <em>(optional, used until you have 3 rounds)</em></span><input data-el="p-index" inputmode="decimal" maxlength="5" placeholder="e.g. 14.2 or +1.5"></label>
+        <p class="form-msg" data-el="profile-msg" role="status"></p>
+        <button class="btn-primary" type="submit" data-el="profile-submit">Create Profile</button>
+        <button class="btn-link" type="button" data-el="profile-new" hidden>Not you? Make a new profile</button>
+      </form>
+      <ul data-el="player-list" class="item-list"></ul>
     </section>
   </main>
 
   <nav class="tabbar" data-el="tabbar">
-    <a href="#list" data-tab="list">
-      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>List</span>
+    <a href="#feed" data-tab="feed">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Feed</span>
     </a>
-    <a href="#add" data-tab="add" class="tab-primary">
-      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Add</span>
+    <a href="#post" data-tab="post" class="tab-primary">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Post</span>
+    </a>
+    <a href="#duels" data-tab="duels">
+      <svg viewBox="0 0 24 24"><path d="M5 3l14 14M19 3L5 17M3 21l3-3M21 21l-3-3"/></svg><span>Duels</span>
+    </a>
+    <a href="#players" data-tab="players">
+      <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18.5 14.7c1.6.8 2.6 2.6 3 5.3"/></svg><span>Players</span>
     </a>
   </nav>
 
@@ -104,6 +190,10 @@
       <label class="field">
         <span>PIN <em>(needed to save)</em></span>
         <input type="password" data-el="pin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Letters or numbers">
+      </label>
+      <label class="field">
+        <span>You are <em>(your golfer profile on this phone)</em></span>
+        <select data-el="me-select"></select>
       </label>
       <div class="alerts">
         <span class="alerts-title">Notifications</span>

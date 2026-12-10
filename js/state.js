@@ -1,117 +1,338 @@
-// APP FILE: the example "items" entity. Rename or copy it for your app's own data.
-// The only place app data changes. Pages read with get() and react with subscribe() from store.js.
+// APP FILE: Golf Buddies data + actions. The only place app data changes (CLAUDE.md rule 1).
+// Pages read with get() and react with subscribe() from store.js.
 //
-// An item looks like { id, title, note, addedBy, date, updated } in the app and the API.
+// App state:
+//   players    [{id, name, homeCourse, manualIndex10, created}]
+//   friends    [[aId, bId]]                       mutual pairs
+//   rounds     [{id, playerId, date, course, tee, par, rating10, slope, score, diff10, note, source, challengeId}]
+//              only rounds everyone may see (open-challenge rounds are held back by the Worker)
+//   challenges [{id, fromId, toId, created, playBy, note, status, entries, winnerId, margin}]
+//   me         this phone's player id (phone-only setting, picked in Settings)
+//
+// Preview mode (no API_BASE) keeps a local copy of the whole "database" and runs the same rules as
+// the Worker, using the same maths file (worker/src/golf.js), so challenges hide and reveal here too.
 import { call, hasApi, fetchSnapshot } from './api.js';
-import { get, set, readJson, storeJson, requirePin } from './store.js';
-import { keyOf, localDate } from './format.js';
+import { get, set, read, store, readJson, storeJson, requirePin, setName } from './store.js';
+import { norm, keyOf, localDate } from './format.js';
+import {
+  handicap, playingIndex10, differential10, roundProblem, publicChallenge, challengeLine, addDays,
+} from '../worker/src/golf.js';
 
-const CACHE = 'cache';     // last list from the API, so the app opens offline
-const PREVIEW = 'preview'; // preview mode only (no API_BASE): edits saved on this phone
-const SEEN = 'seen';       // item ids this phone has shown, for the NEW badge
+const CACHE = 'cache';        // last snapshot from the API, so the app opens offline
+const PREVIEW = 'preview-db'; // preview mode only: the whole local database
+const ME = 'me';              // this phone's player id
 
-// App state lives in the same container as the shell state.
-set({ items: [], updated: null, loading: true, error: null, editing: null });
+set({
+  players: [], friends: [], rounds: [], challenges: [], today: localDate(), updated: null,
+  me: Number(read(ME)) || null, loading: true, error: null, editingRound: null,
+});
 
-// ---------- API endpoints for this entity ----------
-
-const itemsApi = {
-  list: () => call('GET', '/api/items'),
-  create: (body) => call('POST', '/api/items', body),
-  update: (id, body) => call('PUT', `/api/items/${id}`, body),
-  remove: (id, body) => call('DELETE', `/api/items/${id}`, body),
+const golfApi = {
+  snapshot: () => call('GET', '/api/golf'),
+  addPlayer: (b) => call('POST', '/api/players', b),
+  editPlayer: (id, b) => call('PUT', `/api/players/${id}`, b),
+  friend: (b) => call('POST', '/api/friends', b),
+  unfriend: (b) => call('DELETE', '/api/friends', b),
+  addRound: (b) => call('POST', '/api/rounds', b),
+  editRound: (id, b) => call('PUT', `/api/rounds/${id}`, b),
+  deleteRound: (id, b) => call('DELETE', `/api/rounds/${id}`, b),
+  importRounds: (b) => call('POST', '/api/rounds/import', b),
+  challenge: (b) => call('POST', '/api/challenges', b),
+  submitScore: (id, b) => call('POST', `/api/challenges/${id}/score`, b),
+  cancelChallenge: (id, b) => call('DELETE', `/api/challenges/${id}`, b),
 };
 
-// ---------- Helpers ----------
+// ---------- Read helpers (pure; pages use these) ----------
 
-export const findByTitle = (items, title) => items.find((i) => keyOf(i.title) === keyOf(title)) || null;
+export const playerById = (id) => get().players.find((p) => p.id === id) || null;
+export const nameOf = (id) => playerById(id)?.name || 'Someone';
+export const meId = () => (playerById(get().me) ? get().me : null);
+export const areFriends = (a, b) => get().friends.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+export const friendIdsOf = (id) => get().friends.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : []));
+export const roundsOf = (id) => get().rounds.filter((r) => r.playerId === id);
 
-// ---------- "New" badge (per phone) ----------
-// An item is new until this phone has shown it in the list. The very first load counts everything as seen.
-
-let seen = (() => { const a = readJson(SEEN); return Array.isArray(a) ? new Set(a) : null; })();
-export const isNew = (item) => Boolean(seen) && !seen.has(String(item.id));
-export function markSeen(items) {
-  const fresh = items.filter(isNew);
-  if (!fresh.length) return;
-  fresh.forEach((i) => seen.add(String(i.id)));
-  storeJson(SEEN, [...seen]);
+// {index10, used, recent, needed, from: 'rounds' | 'starting' | null}
+export function handicapOf(id) {
+  const h = handicap(roundsOf(id));
+  if (h.index10 != null) return { ...h, from: 'rounds' };
+  const manual = playerById(id)?.manualIndex10;
+  return Number.isFinite(manual) ? { ...h, index10: manual, from: 'starting' } : { ...h, from: null };
 }
-function baselineSeen(items) {
-  if (seen) return;
-  seen = new Set(items.map((i) => String(i.id)));
-  storeJson(SEEN, [...seen]);
+
+// Last tee details used at a course, to fill in rating/slope/par automatically.
+export function lastTeeAt(course, tee = '') {
+  const c = keyOf(course);
+  if (!c) return null;
+  const all = get().rounds.filter((r) => keyOf(r.course) === c);
+  return all.find((r) => keyOf(r.tee) === keyOf(tee)) || all[0] || null;
 }
 
 // ---------- Load ----------
 
 function apply(snap) {
-  const items = Array.isArray(snap?.items) ? snap.items : [];
-  if (items.length) baselineSeen(items);
-  set({ items, updated: snap?.updated || null, loading: false, error: null });
-  if (hasApi()) storeJson(CACHE, { items, updated: snap?.updated || null });
+  const s = {
+    players: snap.players || [], friends: snap.friends || [], rounds: snap.rounds || [],
+    challenges: snap.challenges || [], today: snap.today || localDate(), updated: snap.updated || null,
+  };
+  set({ ...s, loading: false, error: null });
+  if (hasApi()) storeJson(CACHE, s);
 }
 
 export async function load() {
-  if (!get().items.length) {
+  if (!get().players.length) {
     const cached = hasApi() ? readJson(CACHE) : null;
     if (cached) apply(cached); else set({ loading: true });
   }
   try {
-    if (hasApi()) {
-      apply(await itemsApi.list());
-    } else {
-      const snap = await fetchSnapshot();
-      apply({ ...snap, items: readJson(PREVIEW) || snap.items });
-    }
+    if (hasApi()) apply(await golfApi.snapshot());
+    else apply(localSnapshot(await previewDb()));
   } catch (e) {
     set({ loading: false, error: e.message });
   }
 }
 
-// ---------- Edit mode ----------
+// ---------- Phone-only: who am I ----------
 
-export function startEdit(id) {
-  const hit = get().items.find((i) => i.id === id);
-  if (hit) set({ editing: { ...hit } });
+export function setMe(id) {
+  const p = playerById(Number(id));
+  store(ME, p ? String(p.id) : null);
+  set({ me: p ? p.id : null });
+  if (p) setName(p.name);
 }
-export function cancelEdit() { if (get().editing) set({ editing: null }); }
 
 // ---------- Writes ----------
+// Each one validates quickly here, then lets the Worker (or the preview copy) be the judge.
 
-// entry: { title, note } already trimmed by the form. Throws with a readable message.
-export async function saveItem(entry) {
-  const { items, editing, name, push } = get();
-  const clash = findByTitle(items, entry.title);
-  if (clash && clash.id !== editing?.id) throw new Error(`“${clash.title}” is already on the list. Edit that one instead.`);
+const base = () => {
+  const { name, push } = get();
+  return { pin: requirePin(), addedBy: name, endpoint: push.endpoint };
+};
+const needMe = () => {
+  const id = meId();
+  if (!id) throw new Error('Pick who you are first: tap the bell, top right.');
+  return id;
+};
 
+export async function savePlayer(entry, id = null) {
+  const clash = get().players.find((p) => keyOf(p.name) === keyOf(entry.name) && p.id !== id);
+  if (clash) throw new Error(`There’s already a player called “${clash.name}”.`);
   if (!hasApi()) {
-    const now = new Date().toISOString();
-    const next = editing
-      ? items.map((i) => (i.id === editing.id ? { ...i, ...entry, updated: now } : i))
-      : [...items, { id: Date.now(), ...entry, addedBy: name, date: localDate(), updated: now }];
-    storeJson(PREVIEW, next);
-    set({ items: next, editing: null });
-    markSeen(next);
-    return { preview: true, edited: Boolean(editing) };
-  }
-
-  // endpoint: this phone's push address, so the Worker doesn't notify the phone that saved.
-  const body = { ...entry, pin: requirePin(), addedBy: name, endpoint: push.endpoint };
-  const res = editing ? await itemsApi.update(editing.id, body) : await itemsApi.create(body);
-  apply(res);
-  set({ editing: null });
-  markSeen(get().items);
-  return { preview: false, edited: Boolean(editing) };
-}
-
-export async function deleteItem(id) {
-  if (!hasApi()) {
-    const next = get().items.filter((i) => i.id !== id);
-    storeJson(PREVIEW, next);
-    set({ items: next, editing: null });
+    const newId = await local((db) => {
+      const manualIndex10 = parseIndex(entry.manualIndex);
+      if (id) { Object.assign(db.players.find((p) => p.id === id), { name: entry.name, homeCourse: entry.homeCourse, manualIndex10 }); return id; }
+      const nid = nextId(db.players);
+      db.players.push({ id: nid, name: entry.name, homeCourse: entry.homeCourse, manualIndex10, created: localDate() });
+      return nid;
+    });
+    if (!id) setMe(newId); else if (id === get().me) setName(entry.name);
     return;
   }
-  apply(await itemsApi.remove(id, { pin: requirePin() }));
-  set({ editing: null });
+  const res = id ? await golfApi.editPlayer(id, { ...base(), ...entry }) : await golfApi.addPlayer({ ...base(), ...entry });
+  apply(res);
+  if (!id && res.saved) setMe(res.saved.id);
+  else if (id === get().me) setName(entry.name);
+}
+
+export async function setFriend(otherId, on) {
+  const me = needMe();
+  if (!hasApi()) {
+    await local((db) => {
+      const [a, b] = [Math.min(me, otherId), Math.max(me, otherId)];
+      db.friends = db.friends.filter(([x, y]) => !(x === a && y === b));
+      if (on) db.friends.push([a, b]);
+    });
+    return;
+  }
+  apply(await (on ? golfApi.friend : golfApi.unfriend)({ ...base(), a: me, b: otherId }));
+}
+
+export function startEditRound(id) { const r = get().rounds.find((x) => x.id === id); if (r) set({ editingRound: { ...r } }); }
+export function cancelEditRound() { if (get().editingRound) set({ editingRound: null }); }
+
+// entry: {date, course, tee, par, rating, slope, score, note} as typed (rating is a decimal string).
+export async function saveRound(entry) {
+  const editing = get().editingRound;
+  const playerId = editing ? editing.playerId : needMe();
+  if (!hasApi()) {
+    await local((db) => {
+      const r = localRound(entry);
+      if (editing) {
+        const row = db.rounds.find((x) => x.id === editing.id);
+        if (!row) throw new Error('That round no longer exists.');
+        if (row.challengeId) throw new Error('This round settled a challenge, so it can’t be changed.');
+        dupCheck(db, playerId, r, editing.id);
+        Object.assign(row, r);
+      } else {
+        dupCheck(db, playerId, r);
+        db.rounds.push({ id: nextId(db.rounds), playerId, source: 'manual', challengeId: null, ...r });
+      }
+    });
+  } else {
+    const body = { ...base(), playerId, ...entry };
+    apply(editing ? await golfApi.editRound(editing.id, body) : await golfApi.addRound(body));
+  }
+  set({ editingRound: null });
+  return { edited: Boolean(editing), preview: !hasApi() };
+}
+
+export async function deleteRound(id) {
+  if (!hasApi()) {
+    await local((db) => { db.rounds = db.rounds.filter((r) => r.id !== id); });
+  } else {
+    apply(await golfApi.deleteRound(id, { pin: requirePin() }));
+  }
+  set({ editingRound: null });
+}
+
+// rows from an importer (js/importers.js). Returns {imported, skipped}.
+export async function importRounds(rows, source) {
+  const playerId = needMe();
+  if (!hasApi()) {
+    let imported = 0;
+    await local((db) => {
+      rows.forEach((x, i) => {
+        let r;
+        try { r = localRound(x); } catch (e) { throw new Error(`Row ${i + 1}: ${e.message}`); }
+        if (db.rounds.some((o) => o.playerId === playerId && sameRound(o, r))) return;
+        db.rounds.push({ id: nextId(db.rounds), playerId, source, challengeId: null, ...r });
+        imported += 1;
+      });
+    });
+    return { imported, skipped: rows.length - imported };
+  }
+  const res = await golfApi.importRounds({ ...base(), playerId, source, rows });
+  apply(res);
+  return { imported: res.imported, skipped: res.skipped };
+}
+
+export async function startChallenge({ toId, playBy, note }) {
+  const fromId = needMe();
+  if (!toId) throw new Error('Pick who you want to challenge.');
+  if (!hasApi()) {
+    await local((db) => {
+      db.challenges.push({ id: nextId(db.challenges), fromId, toId, created: localDate(), playBy, note, revealedAt: null });
+    });
+    return;
+  }
+  apply(await golfApi.challenge({ ...base(), fromId, toId, playBy, note }));
+}
+
+export async function submitChallengeScore(challengeId, entry) {
+  const playerId = needMe();
+  if (!hasApi()) {
+    await local((db) => {
+      const ch = db.challenges.find((c) => c.id === challengeId);
+      if (!ch) throw new Error('That challenge no longer exists.');
+      if (playerId !== ch.fromId && playerId !== ch.toId) throw new Error('Only the two players in this challenge can submit a score.');
+      if (ch.revealedAt) throw new Error('This challenge is already decided.');
+      const r = localRound(entry);
+      if (r.date < addDays(ch.created, -1) || r.date > addDays(ch.playBy, 1)) throw new Error(`The round has to be played between ${ch.created} and ${ch.playBy}.`);
+      if (db.rounds.some((x) => x.challengeId === ch.id && x.playerId === playerId)) throw new Error('You’ve already submitted a score for this challenge.');
+      const visible = localSnapshot(db).rounds.filter((x) => x.playerId === playerId);
+      const index10 = playingIndex10(visible, db.players.find((p) => p.id === playerId)?.manualIndex10);
+      if (index10 == null) throw new Error('You need a handicap first: post 3 rounds, or add a starting index to your profile on the Players tab.');
+      dupCheck(db, playerId, r);
+      db.rounds.push({ id: nextId(db.rounds), playerId, source: 'challenge', challengeId: ch.id, index10, ...r });
+      if (db.rounds.filter((x) => x.challengeId === ch.id).length >= 2) ch.revealedAt = new Date().toISOString();
+    });
+    return;
+  }
+  apply(await golfApi.submitScore(challengeId, { ...base(), playerId, ...entry }));
+}
+
+export async function cancelChallenge(id) {
+  if (!hasApi()) {
+    await local((db) => {
+      if (db.rounds.some((r) => r.challengeId === id)) throw new Error('Someone has already submitted a score, so this challenge can’t be cancelled.');
+      db.challenges = db.challenges.filter((c) => c.id !== id);
+    });
+    return;
+  }
+  apply(await golfApi.cancelChallenge(id, { pin: requirePin() }));
+}
+
+// ---------- Preview mode: a local "database" with the Worker's rules ----------
+
+async function previewDb() {
+  const saved = readJson(PREVIEW);
+  if (saved) return saved;
+  const sample = await fetchSnapshot();
+  // data.json uses daysAgo / playByInDays so the sample always looks recent.
+  const t = localDate();
+  const db = {
+    players: sample.players || [],
+    friends: sample.friends || [],
+    rounds: (sample.rounds || []).map((r) => {
+      const { daysAgo, ...rest } = r;
+      const date = daysAgo != null ? addDays(t, -daysAgo) : r.date;
+      return { ...rest, date, diff10: differential10(r.score, r.rating10, r.slope), challengeId: r.challengeId ?? null };
+    }),
+    challenges: (sample.challenges || []).map((c) => {
+      const { createdDaysAgo, playByInDays, ...rest } = c;
+      return { ...rest, created: addDays(t, -(createdDaysAgo || 0)), playBy: addDays(t, playByInDays ?? 7), revealedAt: c.revealedAt ?? null };
+    }),
+  };
+  storeJson(PREVIEW, db);
+  return db;
+}
+
+// Same output as the Worker's snapshot() in worker/src/snapshot.js.
+function localSnapshot(db) {
+  const t = localDate();
+  const status = (ch) => publicChallenge(ch, [], t).status;
+  const chById = new Map(db.challenges.map((c) => [c.id, c]));
+  const visible = db.rounds.filter((r) => { const c = chById.get(r.challengeId); return !c || status(c) !== 'open'; });
+  const strip = ({ index10, ...r }) => r;
+  return {
+    today: t,
+    players: [...db.players].sort((a, b) => keyOf(a.name).localeCompare(keyOf(b.name))),
+    friends: db.friends,
+    rounds: visible.map(strip).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id),
+    challenges: [...db.challenges].sort((a, b) => b.id - a.id).map((c) => publicChallenge(c,
+      db.rounds.filter((r) => r.challengeId === c.id).map((r) => ({
+        playerId: r.playerId, submittedAt: r.date, roundId: r.id, index10: r.index10, ...challengeLine(r.index10, r), round: strip(r),
+      })), t)),
+  };
+}
+
+// Run a change against the preview database, save it, refresh state. Errors leave it untouched.
+async function local(change) {
+  const db = structuredClone(await previewDb());
+  const out = change(db);
+  storeJson(PREVIEW, db);
+  apply(localSnapshot(db));
+  return out;
+}
+
+const nextId = (list) => list.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+const sameRound = (a, b) => a.date === b.date && keyOf(a.course) === keyOf(b.course) && a.score === b.score;
+function dupCheck(db, playerId, r, exceptId = 0) {
+  if (db.rounds.some((o) => o.playerId === playerId && o.id !== exceptId && sameRound(o, r))) {
+    throw new Error('That round is already saved (same day, course and score).');
+  }
+}
+
+function parseIndex(v) {
+  const raw = norm(v).replace(/^\+/, '-');
+  if (!raw) return null;
+  const n = Math.round(Number(raw) * 10);
+  if (!Number.isFinite(n) || n < -100 || n > 540) throw new Error('Starting index should be between +10.0 and 54.0, e.g. 14.2.');
+  return n;
+}
+
+// Same checks as cleanRound() in worker/src/rounds.js.
+export function localRound(x) {
+  const date = norm(x.date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error('The date should look like 2026-05-31.');
+  if (date > addDays(localDate(), 1)) throw new Error('That date is in the future.');
+  const course = norm(x.course).slice(0, 60);
+  if (!course) throw new Error('Which course? Add its name.');
+  const int = (v) => { const n = Number(norm(v)); return Number.isInteger(n) ? n : NaN; };
+  const r = {
+    date, course, tee: norm(x.tee).slice(0, 20), par: int(x.par), rating10: Math.round(Number(norm(x.rating)) * 10),
+    slope: int(x.slope), score: int(x.score), note: norm(x.note).slice(0, 140),
+  };
+  const problem = roundProblem(r);
+  if (problem) throw new Error(problem);
+  return { ...r, diff10: differential10(r.score, r.rating10, r.slope) };
 }
