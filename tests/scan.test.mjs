@@ -77,10 +77,26 @@ assert.equal(d.holeScores, S); assert.equal(d.holePars, P);
 d = cleanDraft({ course: 'Rivercut', score: '', par: '', holeScores: S, holePars: P });
 assert.equal(d.score, '84'); assert.equal(d.par, '72');                              // totals from the holes
 d = cleanDraft({ score: '85', holeScores: S, holePars: P });
-assert.equal(d.holeScores, ''); assert.equal(d.holePars, ''); assert.equal(d.score, '85'); // don't add up: dropped
+assert.equal(d.holeScores, S); assert.equal(d.score, '85');                          // don't add up: kept, the form flags it
 d = cleanDraft({ score: '84', par: '71', holeScores: S, holePars: P });
 assert.equal(d.holeScores, S); assert.equal(d.holePars, '');                         // bad pars only drop pars
 d = cleanDraft({ score: '84', holeScores: [3,3,5,5,5,4,4,5,6,6,5,5,4,4,4,5,4,7], holePars: '' });
 assert.equal(d.holeScores, S);                                                       // arrays are fine too
 assert.equal(cleanDraft({ score: '84', holeScores: '3,3,5' }).holeScores, '');        // 9 numbers: ignored
 console.log('hole-by-hole scan tests passed');
+
+// Free model: first pass has no holes, so a second focused call asks for them.
+{
+  const first = '{"date":"2026-10-17","course":"Rivercut Golf Course","tee":"White","par":"72","rating":"70.1","slope":"120","score":"84","holeScores":"","holePars":"","toPar":"","note":""}';
+  const calls = [];
+  const env2 = { APP_PIN: '1', AI: { run: async (m, input) => { calls.push(input); return { response: calls.length === 1 ? first : `{"scores":[${S}],"pars":[${P}]}` }; } } };
+  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env2)).json();
+  assert.equal(calls.length, 2);
+  assert.equal(out.draft.holeScores, S); assert.equal(out.draft.holePars, P); assert.equal(out.draft.score, '84');
+  // second pass failing must not lose the rest
+  let n = 0;
+  const env3 = { APP_PIN: '1', AI: { run: async () => { if (++n === 2) throw new Error('busy'); return { response: first }; } } };
+  const o3 = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env3)).json();
+  assert.equal(o3.draft.score, '84'); assert.equal(o3.draft.holeScores, '');
+  console.log('two-pass holes tests passed');
+}

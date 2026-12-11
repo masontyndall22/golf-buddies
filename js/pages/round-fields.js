@@ -59,6 +59,14 @@ export function wireRoundFields(prefix) {
     const e = read();
     const r = { par: Number(e.par), rating10: Math.round(Number(e.rating) * 10), slope: Number(e.slope), score: Number(e.score) };
     const out = el('hint');
+    // Hole scores that don't add up to the total: usually one misread digit. Say so, so it gets fixed.
+    const hs = holes?.total('s');
+    if (hs != null && e.score && hs !== r.score) {
+      out.textContent = `The hole scores add up to ${hs}, but the total is ${r.score}. Check the holes below (a misread number is the usual cause).`;
+      out.className = 'hint is-error';
+      if (el('holes-box')) el('holes-box').open = true;
+      return;
+    }
     if (!e.par || !e.rating || !e.slope || !e.score) { out.textContent = teeNote; out.className = 'hint'; return; }
     const problem = roundProblem(r);
     out.textContent = problem || `Score differential ${(differential10(r.score, r.rating10, r.slope) / 10).toFixed(1)} (counts toward your handicap)`;
