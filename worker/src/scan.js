@@ -149,10 +149,44 @@ async function readWithWorkersAi(env, image, mediaType) {
     const match = String(raw).match(/\{[\s\S]*\}/);
     try { parsed = match ? JSON.parse(match[0]) : {}; } catch { /* leave empty: the player fills it in */ }
   }
-  const draft = cleanDraft(parsed);
+  let draft = cleanDraft(parsed);
   if (!draft.score && !draft.course) fail(422, 'Couldn’t read a scorecard in that picture. Try a screenshot of the round summary.');
+  // The small free model rarely manages 18 numbers inside a big prompt, so if the holes didn't come
+  // through, ask it ONLY for the holes. Failure here is fine: the player can type them in.
+  if (!draft.holeScores) {
+    try {
+      const more = await readHolesWithWorkersAi(env, image, mediaType);
+      draft = cleanDraft({ ...draft, holeScores: more.scores, holePars: more.pars || draft.holePars });
+    } catch (err) { console.error('workers-ai holes', String(err?.message || err).slice(0, 200)); }
+  }
   return draft;
 }
+
+async function readHolesWithWorkersAi(env, image, mediaType) {
+  const out = await env.AI.run(CF_MODEL, {
+    messages: [
+      { role: 'system', content: 'You read golf scorecards and reply with one JSON object only, no other text.' },
+      { role: 'user', content: HOLES_PROMPT },
+    ],
+    image: `data:${mediaType};base64,${image}`,
+    max_tokens: 300,
+    temperature: 0,
+  });
+  const raw = out?.response ?? out?.result?.response ?? '';
+  let parsed = {};
+  if (raw && typeof raw === 'object') parsed = raw;
+  else {
+    const match = String(raw).match(/\{[\s\S]*\}/);
+    try { parsed = match ? JSON.parse(match[0]) : {}; } catch { /* nothing */ }
+  }
+  const list = (v) => (Array.isArray(v) ? v.join(',') : String(v ?? ''));
+  return { scores: list(parsed.scores), pars: list(parsed.pars) };
+}
+
+const HOLES_PROMPT = `This golf scorecard may show the player's strokes hole by hole, usually as two rows of 9 (holes 1-9, then 10-18). Read ONLY those numbers.
+Reply with JSON: {"scores": [18 numbers], "pars": [18 numbers]}.
+- scores: strokes on holes 1 to 18 in order. Skip the OUT, IN and TOT totals. If you can't see all 18 individual scores, use [].
+- pars: the par of each hole if a Par row is shown; otherwise work it out from the marks: plain number = par, circled = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If unsure, use [].`;
 
 const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
 
@@ -192,16 +226,17 @@ export function cleanDraft(d) {
   let slope = s('slope', 6);
   const pair = rating.match(/^(\d{2}(?:\.\d)?)\s*\/\s*(\d{2,3})$/);
   if (pair) { rating = pair[1]; if (!/^\d{2,3}$/.test(slope)) slope = pair[2]; }
-  // Hole by hole: keep the scores only if all 18 add up to the total (or give the total when it's missing),
-  // and the pars only if they're sane (and add up to par when that's known; else they give par).
+  // Hole by hole: keep 18 sane scores even if they don't add up to the total (a misread digit is likelier
+  // than a wrong total, and the Post form points it out for the player to fix). No total? The holes give it.
+  // Pars are kept only if they're sane and match course par when that's known.
   let holeScores = '';
   let holePars = '';
   let total = score;
-  const hs = cleanHoles(s('holeScores', 120), '', score ? Number(score) : NaN, NaN);
+  const hs = cleanHoles(s('holeScores', 120), '', NaN, NaN);
   if (hs.holes) {
     holeScores = hs.holes.s.join(',');
     if (!total) total = String(hs.holes.s.reduce((a, b) => a + b, 0));
-    const hp = cleanHoles(holeScores, s('holePars', 120), Number(total), par ? Number(par) : NaN);
+    const hp = cleanHoles(holeScores, s('holePars', 120), NaN, par ? Number(par) : NaN);
     if (hp.holes?.p) {
       holePars = hp.holes.p.join(',');
       const psum = hp.holes.p.reduce((a, b) => a + b, 0);
