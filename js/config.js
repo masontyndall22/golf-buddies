@@ -13,11 +13,11 @@ export const STORAGE_PREFIX = 'golf-buddies';
 
 // Cloudflare Worker URL, e.g. 'https://golf-buddies-api.<your-subdomain>.workers.dev'.
 // Leave '' for PREVIEW MODE: the app reads data.json and saves only on this device.
-export const API_BASE = '';
+export const API_BASE = 'https://golf-buddies-api.caffiend.workers.dev';
 
 // VAPID public key from `node worker/gen-vapid.mjs`. Public by design; the private half lives only
 // in the Worker as a secret. Leave '' until the Worker is set up (notifications stay hidden).
-export const VAPID_PUBLIC_KEY = '';
+export const VAPID_PUBLIC_KEY = 'BKMmVQbu5rvtQmRYiN3Wx9pN3zR5eLqpjyoEGhxPGwY6bqBnhcw3FGzf5yiqDZG2YlSYNaYLan6O8Br6DmnzpN4';
 
 // Sample data used in preview mode only.
 export const DATA_URL = 'data.json';
