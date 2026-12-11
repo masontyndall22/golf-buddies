@@ -4,8 +4,11 @@ import { APP_NAME } from './config.js';
 import { $ } from './dom.js';
 import { initNav } from './nav.js';
 import { load } from './state.js';
-import { initList } from './pages/list.js';
-import { initAdd } from './pages/add.js';
+import { initFeed } from './pages/feed.js';
+import { initPost } from './pages/post.js';
+import { initDuels } from './pages/duels.js';
+import { initPlayers } from './pages/players.js';
+import { initCourseList } from './pages/round-fields.js';
 import { initAlerts } from './pages/alerts.js';
 import { initSettings } from './pages/settings.js';
 
@@ -15,8 +18,11 @@ if ('serviceWorker' in navigator) {
 
 $('app-name').textContent = APP_NAME;
 
-initList();
-initAdd();
+initCourseList();
+initFeed();
+initPost();
+initDuels();
+initPlayers();
 initSettings();
 initAlerts();
 initNav();

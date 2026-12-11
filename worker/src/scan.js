@@ -1,0 +1,225 @@
+// APP FILE: read a scorecard screenshot with Claude and turn it into a round to check.
+//
+//   POST   /api/scan           {pin, image, mediaType}                 -> {ok, draft}     (in-app button)
+//   POST   /api/inbox          {pin, player, image, mediaType}         -> {ok, message}   (iPhone Shortcut)
+//                              player = the profile name (or playerId). The draft waits in that player's inbox.
+//   POST   /api/inbox/list     {pin, playerId}                         -> {ok, drafts}
+//   DELETE /api/inbox/:id      {pin}                                   -> {ok}
+//
+// image is base64 (no data: prefix), JPEG/PNG/WebP/GIF, under ~5 MB. Nothing is saved as a round here:
+// the player always checks the numbers in the Post form first.
+//
+// Who reads the picture:
+//   1. Claude, if the Worker secret ANTHROPIC_API_KEY is set (most accurate, ~1–2¢ per screenshot).
+//      Messages API over plain fetch (the Worker has no npm dependencies by design).
+//   2. Otherwise Cloudflare Workers AI (free daily allowance), via the [ai] binding in wrangler.toml,
+//      model @cf/meta/llama-3.2-11b-vision-instruct. Its Meta licence must be accepted once (APP.md).
+import { fail, json, readBody, checkPin, norm, keyOf, now } from './lib.js';
+import { cleanHoles } from './golf.js';
+
+const MODEL = 'claude-opus-5-5';
+const CF_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
+const MEDIA = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const MAX_B64 = 6_800_000; // ≈ 5 MB of image
+// toPar is only asked of the model (it's how 18Birdies shows par); cleanDraft turns it into par.
+// holeScores/holePars are 18 comma-separated numbers (or ""), only when the screen shows them.
+const FIELDS = ['date', 'course', 'tee', 'par', 'toPar', 'rating', 'slope', 'score', 'holeScores', 'holePars', 'note'];
+
+export async function scanRoute(m, path, request, env) {
+  if (m === 'POST' && path === '/api/scan') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    return json({ ok: true, draft: await readScorecard(env, body) });
+  }
+
+  if (m === 'POST' && path === '/api/inbox') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    const who = norm(body.player || body.playerId);
+    const player = await env.DB.prepare('SELECT id, name FROM players WHERE name_key = ? OR id = ?')
+      .bind(keyOf(who), Number(who) || 0).first();
+    if (!player) fail(400, `No player called “${who}”. Use your name exactly as it is in DropZone.`);
+    const draft = await readScorecard(env, body);
+    const t = now();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM drafts WHERE created_at < ?").bind(new Date(Date.now() - 14 * 864e5).toISOString()),
+      env.DB.prepare('INSERT INTO drafts (player_id, fields, created_at) VALUES (?, ?, ?)').bind(player.id, JSON.stringify(draft), t),
+    ]);
+    const bits = [draft.score && `${draft.score}`, draft.course].filter(Boolean).join(' at ');
+    return json({ ok: true, message: `Got it${bits ? `: ${bits}` : ''}. Open DropZone → Post to check it and post it.` });
+  }
+
+  if (m === 'POST' && path === '/api/inbox/list') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    const { results } = await env.DB.prepare('SELECT * FROM drafts WHERE player_id = ? ORDER BY id DESC LIMIT 20')
+      .bind(Number(body.playerId) || 0).all();
+    return json({ ok: true, drafts: results.map((d) => ({ id: d.id, created: d.created_at, ...JSON.parse(d.fields) })) });
+  }
+
+  const one = path.match(/^\/api\/inbox\/(\d+)$/);
+  if (one && m === 'DELETE') {
+    const body = await readBody(request);
+    checkPin(body, env);
+    await env.DB.prepare('DELETE FROM drafts WHERE id = ?').bind(Number(one[1])).run();
+    return json({ ok: true });
+  }
+
+  return null;
+}
+
+async function readScorecard(env, body) {
+  if (!env.ANTHROPIC_API_KEY && !env.AI) fail(503, 'Screenshot reading isn’t set up yet on the server.');
+  const image = String(body.image || '').replace(/^data:[^,]+,/, '').replace(/\s+/g, '');
+  const mediaType = MEDIA.includes(body.mediaType) ? body.mediaType : 'image/jpeg';
+  if (!image) fail(400, 'No picture was sent.');
+  if (image.length > MAX_B64) fail(413, 'That picture is too big. Try a screenshot instead of a photo.');
+  if (!env.ANTHROPIC_API_KEY) return readWithWorkersAi(env, image, mediaType);
+
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2026-10-21',
+      'anthropic-beta': 'server-side-fallback-2026-07-01',
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: 16000,
+      fallbacks: 'default', // if a safety check declines, the API retries on a suitable model
+      output_config: {
+        effort: 'low',
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
+            properties: Object.fromEntries(FIELDS.map((k) => [k, { type: 'string' }])),
+            required: FIELDS,
+            additionalProperties: false,
+          },
+        },
+      },
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data: image } },
+          { type: 'text', text: PROMPT(new Date().toISOString().slice(0, 10)) },
+        ],
+      }],
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error('anthropic', res.status, JSON.stringify(data).slice(0, 500));
+    fail(502, res.status === 400 ? 'Couldn’t read that picture. Try a clearer screenshot.' : 'The screenshot reader is busy. Try again in a minute.');
+  }
+  if (data.stop_reason === 'refusal') fail(422, 'Couldn’t read a scorecard in that picture.');
+  const text = (data.content || []).find((b) => b.type === 'text')?.text || '{}';
+  let out;
+  try { out = JSON.parse(text); } catch { fail(502, 'Couldn’t read that picture. Try a clearer screenshot.'); }
+  return cleanDraft(out);
+}
+
+// Free path: Cloudflare Workers AI. No structured-output guarantee, so take the first {...} in the reply
+// and let cleanDraft() drop anything malformed.
+async function readWithWorkersAi(env, image, mediaType) {
+  let out;
+  try {
+    out = await env.AI.run(CF_MODEL, {
+      messages: [
+        { role: 'system', content: 'You read golf scorecards and reply with one JSON object only, no other text.' },
+        { role: 'user', content: `${PROMPT(new Date().toISOString().slice(0, 10))}\nReply with JSON only, with exactly these string keys: ${FIELDS.join(', ')}.` },
+      ],
+      image: `data:${mediaType};base64,${image}`,
+      max_tokens: 600,
+      temperature: 0,
+    });
+  } catch (err) {
+    console.error('workers-ai', String(err?.message || err).slice(0, 300));
+    if (/agree|licen[cs]e/i.test(String(err?.message))) {
+      fail(503, 'The free screenshot reader needs a one-time licence step: Cloudflare dashboard → AI → Workers AI → Playground → pick llama-3.2-11b-vision-instruct → send the word agree.');
+    }
+    fail(502, 'The screenshot reader is busy. Try again in a minute.');
+  }
+  const raw = out?.response ?? out?.result?.response ?? '';
+  let parsed = {};
+  if (raw && typeof raw === 'object') parsed = raw; // some models hand back JSON already parsed
+  else {
+    const match = String(raw).match(/\{[\s\S]*\}/);
+    try { parsed = match ? JSON.parse(match[0]) : {}; } catch { /* leave empty: the player fills it in */ }
+  }
+  const draft = cleanDraft(parsed);
+  if (!draft.score && !draft.course) fail(422, 'Couldn’t read a scorecard in that picture. Try a screenshot of the round summary.');
+  return draft;
+}
+
+const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
+
+Fill each field as a string, or "" when it isn't shown. Never guess a number that isn't visible.
+- date: YYYY-MM-DD. Dates on screen are usually US style (10/17/2026 = 2026-10-17). Today is ${today}; if the year isn't shown, use the most recent date that isn't in the future.
+- course: the course name as shown, e.g. "Rivercut Golf Course" (drop the city).
+- tee: just the tee name or colour, e.g. "White" (drop yardage like "6019 Yds").
+- par: the COURSE's total par for 18 holes, usually 70–72. Careful: a stat such as "Par 4" or "Pars: 4" next to "Birdies" counts holes the player parred; it is NOT course par. If course par isn't shown, return "".
+- toPar: the score relative to par if shown, e.g. "+12", "-1" or "E".
+- rating: Course Rating with one decimal, e.g. "71.4". Only if shown. Often shown together as "Course Rating/Slope 70.1/120": rating "70.1", slope "120".
+- slope: Slope Rating, e.g. "128". Only if shown.
+- score: total gross strokes for 18 holes, e.g. "84". If a "Gross" or "TOT" total is shown, use it. Never use the to-par number or a net score. If only hole-by-hole scores are shown, add up all 18.
+- holeScores: if hole-by-hole scores are shown for all 18 holes, the player's strokes on each hole in order 1 to 18, comma separated, e.g. "4,5,3,...". Read the OUT/IN rows as holes 1–9 then 10–18; skip OUT, IN and TOT totals. Otherwise "".
+- holePars: the par of each hole 1 to 18, comma separated, if a Par row is shown. If there's no Par row but the scores are marked the usual way, work each par out from the marks: plain number = par, circle = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If you can't tell for every hole, return "".
+- note: anything a golfer would brag about that's clearly shown (e.g. "2 birdies"), else "".
+If only 9 holes were played, return "" for score and say "9 holes only" in note.`;
+
+// Keep only well-formed values; the Post form and /api/rounds re-check everything anyway.
+export function cleanDraft(d) {
+  const s = (k, max) => norm(d?.[k]).slice(0, max);
+  const num = (k, re) => (re.test(s(k, 6)) ? s(k, 6) : '');
+  const score = num('score', /^\d{2,3}$/);
+  // Course par must look like 18-hole par (a stat like "Par 4" = holes parred is dropped).
+  // Gross minus to-par is what the screen itself says par is, so it wins over a read "par" value.
+  let par = num('par', /^\d{2}$/);
+  if (par && (Number(par) < 54 || Number(par) > 80)) par = '';
+  const toPar = s('toPar', 4).toUpperCase();
+  if (score && /^([+-]?\d{1,2}|E)$/.test(toPar)) {
+    const p = Number(score) - (toPar === 'E' ? 0 : Number(toPar));
+    if (p >= 54 && p <= 80) par = String(p);
+  }
+  let date = s('date', 10);
+  const us = date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (us) date = `${us[3].length === 2 ? `20${us[3]}` : us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`;
+  // "70.1/120" in one field (18Birdies shows "Course Rating/Slope") -> rating + slope.
+  let rating = s('rating', 12);
+  let slope = s('slope', 6);
+  const pair = rating.match(/^(\d{2}(?:\.\d)?)\s*\/\s*(\d{2,3})$/);
+  if (pair) { rating = pair[1]; if (!/^\d{2,3}$/.test(slope)) slope = pair[2]; }
+  // Hole by hole: keep the scores only if all 18 add up to the total (or give the total when it's missing),
+  // and the pars only if they're sane (and add up to par when that's known; else they give par).
+  let holeScores = '';
+  let holePars = '';
+  let total = score;
+  const hs = cleanHoles(s('holeScores', 120), '', score ? Number(score) : NaN, NaN);
+  if (hs.holes) {
+    holeScores = hs.holes.s.join(',');
+    if (!total) total = String(hs.holes.s.reduce((a, b) => a + b, 0));
+    const hp = cleanHoles(holeScores, s('holePars', 120), Number(total), par ? Number(par) : NaN);
+    if (hp.holes?.p) {
+      holePars = hp.holes.p.join(',');
+      const psum = hp.holes.p.reduce((a, b) => a + b, 0);
+      if (!par && psum >= 54 && psum <= 80) par = String(psum);
+    }
+  }
+  return {
+    date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
+    // Same course must read the same each time (for autofill): drop a trailing "(Rivercut)"-style suffix.
+    course: s('course', 80).replace(/\s*\([^)]*\)\s*$/, '').slice(0, 60),
+    // "White 6019 Yds", "Tee: Blue - 6,512 yards", "White 601…" (cut off on screen) -> the tee name only.
+    tee: s('tee', 40).replace(/^tees?:\s*/i, '').replace(/\s*[-:·,]?\s*\d[\d,]*\s*((yds?|yards?|m|meters?)\b.*|(\.{2,}|…))?$/i, '').slice(0, 20),
+    par,
+    rating: /^\d{2}(\.\d)?$/.test(rating) ? rating : '',
+    slope: /^\d{2,3}$/.test(slope) ? slope : '',
+    score: total,
+    holeScores,
+    holePars,
+    note: s('note', 140),
+  };
+}

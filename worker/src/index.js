@@ -3,7 +3,12 @@
  * (wrangler bundles the imports below on deploy).
  *
  *   src/index.js   this router                          (APP FILE: add one line per entity)
- *   src/items.js   the example entity's routes + SQL    (APP FILE)
+ *   src/snapshot.js GET /api/golf: everything the app shows (APP FILE)
+ *   src/players.js  players + friends                    (APP FILE)
+ *   src/rounds.js   rounds + CSV import                  (APP FILE)
+ *   src/challenges.js head-to-head challenges            (APP FILE)
+ *   src/scan.js     screenshot -> round draft (Claude) + Shortcut inbox (APP FILE)
+ *   src/golf.js     handicap + challenge maths, shared with the app (APP FILE)
  *   src/push.js    web push routes, fan-out, crypto     (SHELL FILE)
  *   src/lib.js     errors, JSON, PIN, CORS helpers      (SHELL FILE)
  *
@@ -12,10 +17,14 @@
  */
 import { json, fail, corsHeaders } from './lib.js';
 import { pushRoute } from './push.js';
-import { itemsRoute } from './items.js';
+import { snapshotRoute } from './snapshot.js';
+import { playersRoute } from './players.js';
+import { roundsRoute } from './rounds.js';
+import { challengesRoute } from './challenges.js';
+import { scanRoute } from './scan.js';
 
 // Add new entities here, e.g. import { notesRoute } from './notes.js'; then append notesRoute.
-const ROUTES = [itemsRoute, pushRoute];
+const ROUTES = [snapshotRoute, playersRoute, roundsRoute, challengesRoute, scanRoute, pushRoute];
 
 export default {
   async fetch(request, env, ctx) {

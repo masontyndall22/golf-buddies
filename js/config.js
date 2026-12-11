@@ -2,16 +2,16 @@
 // Site settings. Nothing here is secret: the repo and site are public.
 
 // Shown in the header, push notifications and toasts. Also change <title>, manifest.json and sw.js.
-export const APP_NAME = 'Template App';
+export const APP_NAME = 'DropZone';
 
 // Finishes the sentence "Get a notification ___." in Settings and the banner.
-export const PUSH_WHAT_FOR = 'when someone adds something new';
+export const PUSH_WHAT_FOR = 'when a friend posts a round or a challenge moves';
 
 // Prefix for everything this app stores on the phone (localStorage). Unique per app, so two apps
 // served from the same github.io origin never read each other's PIN, name or cache.
-export const STORAGE_PREFIX = 'app-template';
+export const STORAGE_PREFIX = 'golf-buddies';
 
-// Cloudflare Worker URL, e.g. 'https://REPLACE_ME-api.<your-subdomain>.workers.dev'.
+// Cloudflare Worker URL, e.g. 'https://golf-buddies-api.<your-subdomain>.workers.dev'.
 // Leave '' for PREVIEW MODE: the app reads data.json and saves only on this device.
 export const API_BASE = '';
 
