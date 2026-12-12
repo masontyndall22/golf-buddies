@@ -151,42 +151,68 @@ async function readWithWorkersAi(env, image, mediaType) {
   }
   let draft = cleanDraft(parsed);
   if (!draft.score && !draft.course) fail(422, 'Couldn’t read a scorecard in that picture. Try a screenshot of the round summary.');
-  // The small free model rarely manages 18 numbers inside a big prompt, so if the holes didn't come
-  // through, ask it ONLY for the holes. Failure here is fine: the player can type them in.
-  if (!draft.holeScores) {
+  // The small free model is shaky with 18 numbers at once, so read each nine on its own, check it against
+  // the Out/In subtotal on the card, and retry when it doesn't match. Needed when the holes are missing or
+  // don't add up to the total. Failure here is fine: the player can type them in.
+  const have = draft.holeScores ? draft.holeScores.split(',').reduce((x, y) => x + Number(y), 0) : 0;
+  if (!draft.holeScores || (draft.score && have !== Number(draft.score))) {
     try {
-      const more = await readHolesWithWorkersAi(env, image, mediaType);
-      draft = cleanDraft({ ...draft, holeScores: more.scores, holePars: more.pars || draft.holePars });
+      const [a, b] = await Promise.all([readNine(env, image, mediaType, 1), readNine(env, image, mediaType, 2)]);
+      if (a && b) {
+        draft = cleanDraft({ ...draft, holeScores: [...a.s, ...b.s].join(','), holePars: a.p && b.p ? [...a.p, ...b.p].join(',') : draft.holePars });
+      }
     } catch (err) { console.error('workers-ai holes', String(err?.message || err).slice(0, 200)); }
   }
   return draft;
 }
 
-async function readHolesWithWorkersAi(env, image, mediaType) {
-  const out = await env.AI.run(CF_MODEL, {
-    messages: [
-      { role: 'system', content: 'You read golf scorecards and reply with one JSON object only, no other text.' },
-      { role: 'user', content: HOLES_PROMPT },
-    ],
-    image: `data:${mediaType};base64,${image}`,
-    max_tokens: 300,
-    temperature: 0,
-  });
-  const raw = out?.response ?? out?.result?.response ?? '';
-  let parsed = {};
-  if (raw && typeof raw === 'object') parsed = raw;
-  else {
-    const match = String(raw).match(/\{[\s\S]*\}/);
-    try { parsed = match ? JSON.parse(match[0]) : {}; } catch { /* nothing */ }
+// One nine (half 1 = holes 1-9, half 2 = holes 10-18). Up to 3 reads: the first that adds up to the
+// subtotal printed on the card wins; if none does, each hole takes its most common reading.
+async function readNine(env, image, mediaType, half) {
+  const reads = [];
+  for (let i = 0; i < 3; i++) {
+    const out = await env.AI.run(CF_MODEL, {
+      messages: [
+        { role: 'system', content: 'You read golf scorecards and reply with one JSON object only, no other text.' },
+        { role: 'user', content: NINE_PROMPT(half) },
+      ],
+      image: `data:${mediaType};base64,${image}`,
+      max_tokens: 200,
+      temperature: i === 0 ? 0 : 0.4,
+    });
+    const raw = out?.response ?? out?.result?.response ?? '';
+    let o = {};
+    if (raw && typeof raw === 'object') o = raw;
+    else {
+      const m = String(raw).match(/\{[\s\S]*\}/);
+      try { o = m ? JSON.parse(m[0]) : {}; } catch { /* next read */ }
+    }
+    const nums = (v, lo, hi) => (Array.isArray(v) && v.length === 9 && v.every((x) => Number.isInteger(Number(x)) && Number(x) >= lo && Number(x) <= hi) ? v.map(Number) : null);
+    const sc = nums(o.scores, 1, 15);
+    if (!sc) continue;
+    const sub = Number(o.subtotal);
+    const r = { s: sc, p: nums(o.pars, 3, 6) };
+    if (Number.isFinite(sub) && sc.reduce((x, y) => x + y, 0) === sub) return r;
+    reads.push(r);
   }
-  const list = (v) => (Array.isArray(v) ? v.join(',') : String(v ?? ''));
-  return { scores: list(parsed.scores), pars: list(parsed.pars) };
+  if (!reads.length) return null;
+  const vote = (key) => {
+    const rows = reads.map((r) => r[key]).filter(Boolean);
+    if (!rows.length) return null;
+    return [...Array(9).keys()].map((i) => {
+      const n = new Map();
+      for (const row of rows) n.set(row[i], (n.get(row[i]) || 0) + 1);
+      return [...n.entries()].sort((x, y) => y[1] - x[1])[0][0]; // ties: earliest (temperature 0) reading wins
+    });
+  };
+  return { s: vote('s'), p: vote('p') };
 }
 
-const HOLES_PROMPT = `This golf scorecard may show the player's strokes hole by hole, usually as two rows of 9 (holes 1-9, then 10-18). Read ONLY those numbers.
-Reply with JSON: {"scores": [18 numbers], "pars": [18 numbers]}.
-- scores: strokes on holes 1 to 18 in order. Skip the OUT, IN and TOT totals. If you can't see all 18 individual scores, use [].
-- pars: the par of each hole if a Par row is shown; otherwise work it out from the marks: plain number = par, circled = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If unsure, use [].`;
+const NINE_PROMPT = (half) => `This golf scorecard shows the player's strokes hole by hole in two rows of 9. Read ONLY the row for holes ${half === 1 ? '1 to 9 (the front nine, labelled Out or F9)' : '10 to 18 (the back nine, labelled In or B9)'}, left to right.
+Reply with JSON: {"scores": [9 numbers], "subtotal": number, "pars": [9 numbers]}.
+- scores: the strokes on each of those 9 holes, in order. Each is a single digit or two.
+- subtotal: the ${half === 1 ? 'Out' : 'In'} total printed at the end of that row, or null.
+- pars: the par of each of those holes if a Par row is shown; otherwise work it out from the marks: plain number = par, circled = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If unsure, use null.`;
 
 const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
 

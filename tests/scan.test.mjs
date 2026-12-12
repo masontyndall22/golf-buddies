@@ -85,18 +85,37 @@ assert.equal(d.holeScores, S);                                                  
 assert.equal(cleanDraft({ score: '84', holeScores: '3,3,5' }).holeScores, '');        // 9 numbers: ignored
 console.log('hole-by-hole scan tests passed');
 
-// Free model: first pass has no holes, so a second focused call asks for them.
+// Free model: first pass has no holes, so each nine is read on its own and checked against Out/In.
 {
+  const Sn = S.split(',').map(Number), Pn = P.split(',').map(Number);
   const first = '{"date":"2026-10-17","course":"Rivercut Golf Course","tee":"White","par":"72","rating":"70.1","slope":"120","score":"84","holeScores":"","holePars":"","toPar":"","note":""}';
-  const calls = [];
-  const env2 = { APP_PIN: '1', AI: { run: async (m, input) => { calls.push(input); return { response: calls.length === 1 ? first : `{"scores":[${S}],"pars":[${P}]}` }; } } };
+  const mk = (half, bad) => { const sc = Sn.slice(half * 9, half * 9 + 9); const sub = sc.reduce((a, b) => a + b, 0); if (bad) sc[0] += 1; return JSON.stringify({ scores: sc, subtotal: sub, pars: Pn.slice(half * 9, half * 9 + 9) }); };
+  const seen = { 0: 0, 1: 0 };
+  let main = true;
+  const env2 = { APP_PIN: '1', AI: { run: async (m, input) => {
+    if (main) { main = false; return { response: first }; }
+    const half = /holes 10 to 18/.test(input.messages[1].content) ? 1 : 0;
+    const n = seen[half]++;
+    return { response: mk(half, n === 0) };            // first read of each nine is off by one; the retry is right
+  } } };
   const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env2)).json();
-  assert.equal(calls.length, 2);
   assert.equal(out.draft.holeScores, S); assert.equal(out.draft.holePars, P); assert.equal(out.draft.score, '84');
-  // second pass failing must not lose the rest
+  assert.deepEqual(seen, { 0: 2, 1: 2 });
+  // never matches the subtotal: majority per hole (2 of 3 reads agree), still returns holes
+  let m2 = true; const seen2 = { 0: 0, 1: 0 };
+  const env4 = { APP_PIN: '1', AI: { run: async (m, input) => {
+    if (m2) { m2 = false; return { response: first }; }
+    const half = /holes 10 to 18/.test(input.messages[1].content) ? 1 : 0;
+    const sc = Sn.slice(half * 9, half * 9 + 9); const n = seen2[half]++;
+    if (n === 0) sc[3] += 1;                              // one wrong read of 3; subtotal is also misprinted so it never matches
+    return { response: JSON.stringify({ scores: sc, subtotal: 1, pars: null }) };
+  } } };
+  const o4 = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env4)).json();
+  assert.equal(o4.draft.holeScores, S);
+  // reader failing must not lose the rest
   let n = 0;
-  const env3 = { APP_PIN: '1', AI: { run: async () => { if (++n === 2) throw new Error('busy'); return { response: first }; } } };
+  const env3 = { APP_PIN: '1', AI: { run: async () => { if (++n >= 2) throw new Error('busy'); return { response: first }; } } };
   const o3 = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env3)).json();
   assert.equal(o3.draft.score, '84'); assert.equal(o3.draft.holeScores, '');
-  console.log('two-pass holes tests passed');
+  console.log('per-nine holes tests passed');
 }
