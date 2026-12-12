@@ -74,7 +74,10 @@ async function readScorecard(env, body) {
   const mediaType = MEDIA.includes(body.mediaType) ? body.mediaType : 'image/jpeg';
   if (!image) fail(400, 'No picture was sent.');
   if (image.length > MAX_B64) fail(413, 'That picture is too big. Try a screenshot instead of a photo.');
-  if (!env.ANTHROPIC_API_KEY) return readWithWorkersAi(env, image, mediaType);
+  // Zoomed strips of the bottom of the picture from the app (optional, at most 3, same size cap).
+  const crops = (Array.isArray(body.crops) ? body.crops : []).slice(0, 3)
+    .map((c) => String(c || '').replace(/^data:[^,]+,/, '').replace(/\s+/g, '')).filter((c) => c && c.length <= MAX_B64);
+  if (!env.ANTHROPIC_API_KEY) return readWithWorkersAi(env, image, mediaType, crops);
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -123,7 +126,7 @@ async function readScorecard(env, body) {
 
 // Free path: Cloudflare Workers AI. No structured-output guarantee, so take the first {...} in the reply
 // and let cleanDraft() drop anything malformed.
-async function readWithWorkersAi(env, image, mediaType) {
+async function readWithWorkersAi(env, image, mediaType, crops = []) {
   let out;
   try {
     out = await env.AI.run(CF_MODEL, {
@@ -157,7 +160,11 @@ async function readWithWorkersAi(env, image, mediaType) {
   const have = draft.holeScores ? draft.holeScores.split(',').reduce((x, y) => x + Number(y), 0) : 0;
   if (!draft.holeScores || (draft.score && have !== Number(draft.score))) {
     try {
-      const [a, b] = await Promise.all([readNine(env, image, mediaType, 1), readNine(env, image, mediaType, 2)]);
+      // Front nine first; its printed total then tells the back nine what it has to add up to.
+      const a = await readNine(env, [image, ...crops], mediaType, 1, 0);
+      const outSum = a?.verified ? a.s.reduce((x, y) => x + y, 0) : 0;
+      const hint = outSum && draft.score && Number(draft.score) > outSum ? Number(draft.score) - outSum : 0;
+      const b = await readNine(env, [image, ...crops], mediaType, 2, hint);
       if (a && b) {
         draft = cleanDraft({ ...draft, holeScores: [...a.s, ...b.s].join(','), holePars: a.p && b.p ? [...a.p, ...b.p].join(',') : draft.holePars });
       }
@@ -166,19 +173,24 @@ async function readWithWorkersAi(env, image, mediaType) {
   return draft;
 }
 
-// One nine (half 1 = holes 1-9, half 2 = holes 10-18). Up to 3 reads: the first that adds up to the
-// subtotal printed on the card wins; if none does, each hole takes its most common reading.
-async function readNine(env, image, mediaType, half) {
+// One nine (half 1 = holes 1-9, half 2 = holes 10-18). The first read that adds up to the subtotal printed
+// on the card (or to `expect`, what the front nine and the total imply) wins. Reads go over the full picture
+// and then the zoomed bottom strips, so a nine the model fumbles gets a closer look; if nothing ever adds up,
+// each hole takes its most common reading. `verified` says a read matched.
+async function readNine(env, images, mediaType, half, expect) {
   const reads = [];
-  for (let i = 0; i < 3; i++) {
+  // full, then each zoomed strip, then two warmer re-reads on the closest strips
+  const plan = [...images.map((img) => [img, 0]), ...images.slice(-2).map((img) => [img, 0.4])].slice(0, 6);
+  while (plan.length < 3) plan.push([images[images.length - 1], 0.4]); // no strips: still 3 reads to vote on
+  for (const [img, temperature] of plan) {
     const out = await env.AI.run(CF_MODEL, {
       messages: [
         { role: 'system', content: 'You read golf scorecards and reply with one JSON object only, no other text.' },
-        { role: 'user', content: NINE_PROMPT(half) },
+        { role: 'user', content: NINE_PROMPT(half, reads.length ? expect : 0) },
       ],
-      image: `data:${mediaType};base64,${image}`,
+      image: `data:${mediaType};base64,${img}`,
       max_tokens: 200,
-      temperature: i === 0 ? 0 : 0.4,
+      temperature,
     });
     const raw = out?.response ?? out?.result?.response ?? '';
     let o = {};
@@ -190,9 +202,10 @@ async function readNine(env, image, mediaType, half) {
     const nums = (v, lo, hi) => (Array.isArray(v) && v.length === 9 && v.every((x) => Number.isInteger(Number(x)) && Number(x) >= lo && Number(x) <= hi) ? v.map(Number) : null);
     const sc = nums(o.scores, 1, 15);
     if (!sc) continue;
+    const total = sc.reduce((x, y) => x + y, 0);
     const sub = Number(o.subtotal);
     const r = { s: sc, p: nums(o.pars, 3, 6) };
-    if (Number.isFinite(sub) && sc.reduce((x, y) => x + y, 0) === sub) return r;
+    if ((Number.isFinite(sub) && total === sub) || (expect && total === expect)) return { ...r, verified: true };
     reads.push(r);
   }
   if (!reads.length) return null;
@@ -202,17 +215,17 @@ async function readNine(env, image, mediaType, half) {
     return [...Array(9).keys()].map((i) => {
       const n = new Map();
       for (const row of rows) n.set(row[i], (n.get(row[i]) || 0) + 1);
-      return [...n.entries()].sort((x, y) => y[1] - x[1])[0][0]; // ties: earliest (temperature 0) reading wins
+      return [...n.entries()].sort((x, y) => y[1] - x[1])[0][0]; // ties: earliest reading wins
     });
   };
-  return { s: vote('s'), p: vote('p') };
+  return { s: vote('s'), p: vote('p'), verified: false };
 }
 
-const NINE_PROMPT = (half) => `This golf scorecard shows the player's strokes hole by hole in two rows of 9. Read ONLY the row for holes ${half === 1 ? '1 to 9 (the front nine, labelled Out or F9)' : '10 to 18 (the back nine, labelled In or B9)'}, left to right.
+const NINE_PROMPT = (half, expect) => `This golf scorecard shows the player's strokes hole by hole in two rows of 9. Read ONLY the row for holes ${half === 1 ? '1 to 9 (the front nine, labelled Out or F9)' : '10 to 18 (the back nine, labelled In or B9)'}, left to right.
 Reply with JSON: {"scores": [9 numbers], "subtotal": number, "pars": [9 numbers]}.
 - scores: the strokes on each of those 9 holes, in order. Each is a single digit or two.
 - subtotal: the ${half === 1 ? 'Out' : 'In'} total printed at the end of that row, or null.
-- pars: the par of each of those holes if a Par row is shown; otherwise work it out from the marks: plain number = par, circled = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If unsure, use null.`;
+- pars: the par of each of those holes if a Par row is shown; otherwise work it out from the marks: plain number = par, circled = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If unsure, use null.${expect ? `\nCheck: these 9 scores should add up to ${expect}. If yours don't, look again at each number, especially the ones in squares or circles.` : ''}`;
 
 const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
 

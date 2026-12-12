@@ -6,7 +6,7 @@ import {
   scanScreenshot, useInboxDraft, discardDraft, clearDraft,
 } from '../state.js';
 import { API_BASE } from '../config.js';
-import { imageToJpegBase64 } from '../image.js';
+import { imageToJpegBase64, imageCrops } from '../image.js';
 import { IMPORTERS } from '../importers.js';
 import { plural, fmtDate } from '../format.js';
 import { go } from '../nav.js';
@@ -145,7 +145,7 @@ async function onScanFile(e) {
   btn.disabled = true;
   msg('scan-msg', 'Reading your screenshot…');
   try {
-    await scanScreenshot(await imageToJpegBase64(file), 'image/jpeg', 'post');
+    await scanScreenshot(await imageToJpegBase64(file), 'image/jpeg', 'post', await imageCrops(file));
   } catch (err) {
     msg('scan-msg', err.message, 'error');
     pinHelp(err);

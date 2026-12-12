@@ -2,7 +2,7 @@
 import { $, h, clear, toast } from '../dom.js';
 import { get, subscribe } from '../store.js';
 import { meId, nameOf, handicapOf, friendIdsOf, startChallenge, submitChallengeScore, cancelChallenge, scanScreenshot, clearDraft } from '../state.js';
-import { imageToJpegBase64 } from '../image.js';
+import { imageToJpegBase64, imageCrops } from '../image.js';
 import { fmtDate, localDate } from '../format.js';
 import { addDays, fmtIndex } from '../../worker/src/golf.js';
 import { showPinField } from './settings.js';
@@ -170,7 +170,7 @@ async function onScoreScan(e) {
   if (!file || !scoringId) return;
   msg('score-msg', 'Reading your screenshot…');
   try {
-    const d = await scanScreenshot(await imageToJpegBase64(file), 'image/jpeg', 'duel');
+    const d = await scanScreenshot(await imageToJpegBase64(file), 'image/jpeg', 'duel', await imageCrops(file));
     const missing = scoreFields.fillDraft(d.fields);
     clearDraft();
     msg('score-msg', `${d.sample ? 'Preview mode: sample data, not read from your picture. ' : ''}${missing.length ? `Add the ${missing.join(', ')}, then` : 'Check it, then'} tap Lock In Score.`);
