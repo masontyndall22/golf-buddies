@@ -12,6 +12,7 @@ import { fail, json, readBody, checkPin, norm, keyOf, now } from './lib.js';
 import { notifyAll } from './push.js';
 import { differential10, roundProblem, cleanHoles } from './golf.js';
 import { snapshot, today } from './snapshot.js';
+import { saveCourseStmt, withKnownPars } from './courses.js';
 
 const MAX = { course: 60, tee: 20, note: 140, name: 24, importRows: 200 };
 const SOURCES = ['manual', 'csv'];
@@ -21,8 +22,9 @@ export async function roundsRoute(m, path, request, env, ctx) {
     const body = await readBody(request);
     checkPin(body, env);
     const player = await playerOrFail(env, body.playerId);
-    const r = cleanRound(body);
+    const r = await withKnownPars(env, cleanRound(body));
     const row = await insertRound(env, player.id, r, { source: 'manual', addedBy: norm(body.addedBy).slice(0, MAX.name) });
+    await saveCourseStmt(env, r).run(); // first time at this course + tees: remember it
     ctx.waitUntil(notifyAll(env, {
       title: `${player.name} shot ${row.score}`,
       body: `${row.course}${row.tee ? ` (${row.tee})` : ''} · par ${row.par}`,
@@ -44,7 +46,7 @@ export async function roundsRoute(m, path, request, env, ctx) {
     });
     const t = now();
     const stmts = clean.map((r) => insertStmt(env, player.id, r, { source, addedBy: norm(body.addedBy).slice(0, MAX.name) }, t, true));
-    const res = await env.DB.batch(stmts);
+    const res = await env.DB.batch([...stmts, ...clean.map((r) => saveCourseStmt(env, r))]).then((all) => all.slice(0, stmts.length));
     const imported = res.reduce((n, x) => n + (x.meta?.changes || 0), 0);
     if (imported) {
       ctx.waitUntil(notifyAll(env, { title: `${player.name} imported ${imported} round${imported === 1 ? '' : 's'}`, body: 'Tap to see the feed', url: './#feed', tag: `import-${player.id}` }, body.endpoint));
@@ -63,7 +65,7 @@ export async function roundsRoute(m, path, request, env, ctx) {
     if (m === 'DELETE') {
       await env.DB.prepare('DELETE FROM rounds WHERE id = ?').bind(id).run();
     } else {
-      const r = cleanRound(body);
+      const r = await withKnownPars(env, cleanRound(body));
       try {
         await env.DB.prepare(
           `UPDATE rounds SET played_on = ?, course = ?, tee = ?, par = ?, rating10 = ?, slope = ?, score = ?, diff10 = ?,
@@ -71,6 +73,7 @@ export async function roundsRoute(m, path, request, env, ctx) {
         ).bind(r.date, r.course, r.tee, r.par, r.rating10, r.slope, r.score, differential10(r.score, r.rating10, r.slope),
           r.note, r.holes, roundKey(existing.player_id, r), now(), id).run();
       } catch (err) { dupOrThrow(err); }
+      await saveCourseStmt(env, r).run();
     }
     return json({ ok: true, ...(await snapshot(env)) });
   }

@@ -6,7 +6,8 @@
 // `rounds` (so it can't affect anyone's handicap or show in the feed) and its numbers are stripped
 // from the challenge (publicChallenge in golf.js) until both players are in or the challenge expires.
 import { json } from './lib.js';
-import { addDays, challengeLine, publicChallenge } from './golf.js';
+import { addDays, challengeLine, publicChallenge, courseTeesFromRounds } from './golf.js';
+import { courseApi, saveCourseStmt } from './courses.js';
 
 export const today = () => new Date().toISOString().slice(0, 10);
 
@@ -46,13 +47,16 @@ export async function visibleRoundsOf(env, playerId) {
 
 export async function snapshot(env) {
   const t = today();
-  const [players, friends, rounds, challenges, entries] = await env.DB.batch([
+  const [players, friends, rounds, challenges, entries, courses] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM players ORDER BY name_key'),
     env.DB.prepare('SELECT a_id, b_id FROM friendships'),
     env.DB.prepare(`${VISIBLE_ROUNDS} ORDER BY r.played_on DESC, r.id DESC`).bind(addDays(t, -1)),
     env.DB.prepare('SELECT * FROM challenges ORDER BY id DESC'),
     env.DB.prepare('SELECT * FROM rounds WHERE challenge_id IS NOT NULL ORDER BY id'),
+    env.DB.prepare('SELECT * FROM course_tees ORDER BY course_key, tee_key'),
   ]);
+  const roundList = rounds.results.map(roundApi);
+  const courseList = await courseLibrary(env, courses.results, roundList);
   const byChallenge = new Map();
   for (const r of entries.results) {
     if (!byChallenge.has(r.challenge_id)) byChallenge.set(r.challenge_id, []);
@@ -64,9 +68,20 @@ export async function snapshot(env) {
     updated: stamps.reduce((m, s) => (s > m ? s : m), '') || null,
     players: players.results.map(playerApi),
     friends: friends.results.map((f) => [f.a_id, f.b_id]),
-    rounds: rounds.results.map(roundApi),
+    rounds: roundList,
+    courses: courseList,
     challenges: challenges.results.map((c) => publicChallenge(challengeRow(c), byChallenge.get(c.id) || [], t)),
   };
+}
+
+// The saved course library. A database that predates it starts empty, so the first load fills it from the
+// rounds already there (one row per course + tees, earliest round first). Later loads just read the table.
+async function courseLibrary(env, saved, roundList) {
+  if (saved.length || !roundList.length) return saved.map(courseApi);
+  const found = courseTeesFromRounds(roundList);
+  const fake = (c) => ({ course: c.course, tee: c.tee, par: c.par, rating10: c.rating10, slope: c.slope, holes: c.pars ? JSON.stringify({ s: [], p: c.pars }) : null });
+  try { await env.DB.batch(found.map((c) => saveCourseStmt(env, fake(c)))); } catch (err) { console.error('course backfill', String(err?.message || err).slice(0, 200)); }
+  return found.map((c) => ({ course: c.course, tee: c.tee, par: c.par, rating10: c.rating10, slope: c.slope, pars: c.pars }));
 }
 
 export async function snapshotRoute(m, path, request, env) {

@@ -16,6 +16,7 @@
 //      model @cf/meta/llama-3.2-11b-vision-instruct. Its Meta licence must be accepted once (APP.md).
 import { fail, json, readBody, checkPin, norm, keyOf, now } from './lib.js';
 import { cleanHoles } from './golf.js';
+import { knownPars } from './courses.js';
 
 const MODEL = 'claude-opus-5-5';
 const CF_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
@@ -121,7 +122,7 @@ async function readScorecard(env, body) {
   const text = (data.content || []).find((b) => b.type === 'text')?.text || '{}';
   let out;
   try { out = JSON.parse(text); } catch { fail(502, 'Couldn’t read that picture. Try a clearer screenshot.'); }
-  return cleanDraft(out);
+  return applyKnownPars(env, cleanDraft(out));
 }
 
 // Free path: Cloudflare Workers AI. No structured-output guarantee, so take the first {...} in the reply
@@ -153,6 +154,7 @@ async function readWithWorkersAi(env, image, mediaType, crops = []) {
     try { parsed = match ? JSON.parse(match[0]) : {}; } catch { /* leave empty: the player fills it in */ }
   }
   let draft = cleanDraft(parsed);
+  const known = await knownPars(env, draft.course, draft.tee, draft.par); // this course's hole pars are already on file
   if (!draft.score && !draft.course) fail(422, 'Couldn’t read a scorecard in that picture. Try a screenshot of the round summary.');
   // The small free model is shaky with 18 numbers at once, so read each nine on its own, check it against
   // the Out/In subtotal on the card, and retry when it doesn't match. Needed when the holes are missing or
@@ -168,12 +170,19 @@ async function readWithWorkersAi(env, image, mediaType, crops = []) {
       const b = await readNine(env, imgs, mediaType, 2, hint);
       if (a && b) {
         // Pars are a separate job (reading shapes, not digits) so they can't muddle the scores.
-        const [pa, pb] = await Promise.all([readPars(env, a, mediaType, 1), readPars(env, b, mediaType, 2)]);
+        const [pa, pb] = known ? [null, null] : await Promise.all([readPars(env, a, mediaType, 1), readPars(env, b, mediaType, 2)]);
         draft = cleanDraft({ ...draft, holeScores: [...a.s, ...b.s].join(','), holePars: pa && pb ? [...pa, ...pb].join(',') : draft.holePars });
       }
     } catch (err) { console.error('workers-ai holes', String(err?.message || err).slice(0, 200)); }
   }
-  return draft;
+  return applyKnownPars(env, draft);
+}
+
+// Hole pars for a course already in the library beat anything read from the picture.
+async function applyKnownPars(env, draft) {
+  if (!draft.holeScores) return draft;
+  const p = await knownPars(env, draft.course, draft.tee, draft.par);
+  return p ? { ...draft, holePars: p.join(',') } : draft;
 }
 
 // One nine (half 1 = holes 1-9, half 2 = holes 10-18). The first read that adds up to the subtotal printed
