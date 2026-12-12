@@ -16,7 +16,7 @@ import { get, set, read, store, readJson, storeJson, requirePin, setName } from 
 import { norm, keyOf, localDate } from './format.js';
 import {
   handicap, playingIndex10, differential10, roundProblem, cleanHoles, publicChallenge, challengeLine, addDays,
-  courseKey, teeKey,
+  courseKey, teeKey, courseTeesFromRounds,
 } from '../worker/src/golf.js';
 
 const CACHE = 'cache';        // last snapshot from the API, so the app opens offline
@@ -24,7 +24,7 @@ const PREVIEW = 'preview-db'; // preview mode only: the whole local database
 const ME = 'me';              // this phone's player id
 
 set({
-  players: [], friends: [], rounds: [], challenges: [], today: localDate(), updated: null,
+  players: [], friends: [], rounds: [], courses: [], challenges: [], today: localDate(), updated: null,
   me: Number(read(ME)) || null, loading: true, error: null, editingRound: null,
   inbox: [],      // screenshots sent from the iPhone Shortcut, waiting to be checked (needs the server)
   draft: null,    // a scanned round for a form: {target: 'post'|'duel', fields, inboxId?, sample?}
@@ -71,31 +71,33 @@ export function handicapOf(id) {
 //   tee     the matching tee: {tee, par, rating10, slope}, or null when the tee is unknown or new
 //   tees    every tee seen there: [{tee, par, rating10, slope}]
 //   par     course par when every tee agrees on it
+// What the group already knows about a course (and tees): the saved course library, plus anything the
+// loaded rounds add that it doesn't have yet. First entry wins, like the Worker.
 export function courseInfo(course, tee = '') {
   const c = courseKey(course);
   if (!norm(course) || !c) return null;
-  const all = get().rounds.filter((r) => courseKey(r.course) === c);
-  if (!all.length) return null;
+  const { courses, rounds } = get();
+  const seen = new Set();
   const tees = [];
-  for (const r of all) {
-    if (!tees.some((t) => teeKey(t.tee) === teeKey(r.tee))) tees.push({ tee: r.tee, par: r.par, rating10: r.rating10, slope: r.slope });
+  for (const x of [...courses, ...courseTeesFromRounds(rounds)]) {
+    if (courseKey(x.course) !== c) continue;
+    const k = teeKey(x.tee);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    tees.push({ course: x.course, tee: x.tee, par: x.par, rating10: x.rating10, slope: x.slope, pars: x.pars || null });
   }
-  // Hole pars for each tee, from any round there that has them (so a hole-by-hole card fills its par row).
-  for (const x of tees) {
-    const withPars = all.find((r) => teeKey(r.tee) === teeKey(x.tee) && r.holes?.p);
-    x.pars = withPars ? withPars.holes.p : null;
-  }
+  if (!tees.length) return null;
   const t = teeKey(tee);
   const match = t ? tees.find((x) => teeKey(x.tee) === t) : tees.length === 1 ? tees[0] : null;
   const pars = new Set(tees.map((x) => x.par));
-  return { course: all[0].course, tee: match || null, tees, par: pars.size === 1 ? tees[0].par : null };
+  return { course: tees[0].course, tee: match || null, tees, par: pars.size === 1 ? tees[0].par : null };
 }
 
 // ---------- Load ----------
 
 function apply(snap) {
   const s = {
-    players: snap.players || [], friends: snap.friends || [], rounds: snap.rounds || [],
+    players: snap.players || [], friends: snap.friends || [], rounds: snap.rounds || [], courses: snap.courses || [],
     challenges: snap.challenges || [], today: snap.today || localDate(), updated: snap.updated || null,
   };
   set({ ...s, loading: false, error: null });
@@ -182,6 +184,10 @@ export async function saveRound(entry) {
   if (!hasApi()) {
     await local((db) => {
       const r = localRound(entry);
+      if (r.holes && !r.holes.p) { // same as the Worker: pars already on file for this course + tees
+        const known = courseInfo(r.course, r.tee)?.tee?.pars;
+        if (known && known.reduce((a, b) => a + b, 0) === r.par) r.holes = { ...r.holes, p: known };
+      }
       if (editing) {
         const row = db.rounds.find((x) => x.id === editing.id);
         if (!row) throw new Error('That round no longer exists.');

@@ -195,3 +195,29 @@ const withMarks = (env) => {
   assert.equal(o7.draft.holePars, P);
   console.log('separate pars tests passed');
 }
+
+// Course library: hole pars already on file for this course + tees are used as-is and the pars read is skipped.
+{
+  const first = '{"date":"2026-10-17","course":"Rivercut Golf Course (Rivercut)","tee":"White 601...","par":"72","rating":"70.1","slope":"120","score":"84","holeScores":"","holePars":"","toPar":"","note":""}';
+  const Sn = S.split(',').map(Number);
+  let main = true, markCalls = 0;
+  const row = { course_key: 'rivercut', tee_key: 'white', par: 72, hole_pars: JSON.stringify(P.split(',').map(Number)) };
+  const DB = { prepare: () => ({ bind: () => ({ all: async () => ({ results: [row] }) }) }) };
+  const env8 = { APP_PIN: '1', DB, AI: { run: async (m, input) => {
+    if (main) { main = false; return { response: first }; }
+    const text = input.messages[1].content;
+    if (/shape drawn around/.test(text)) { markCalls++; return { response: '{}' }; }
+    const half = /holes 10 to 18/.test(text) ? 1 : 0;
+    const sc = Sn.slice(half * 9, half * 9 + 9);
+    return { response: JSON.stringify({ scores: sc, subtotal: sc.reduce((a, b) => a + b, 0) }) };
+  } } };
+  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env8)).json();
+  assert.equal(out.draft.holeScores, S); assert.equal(out.draft.holePars, P); assert.equal(markCalls, 0);
+  // a different tee with no pars on file, or a par that disagrees, doesn't borrow them
+  const { knownPars } = await import('../worker/src/courses.js');
+  assert.equal(await knownPars({ DB }, 'Rivercut Golf Course', 'Blue', 72), null);
+  assert.equal(await knownPars({ DB }, 'Rivercut', 'White', 71), null);
+  assert.deepEqual(await knownPars({ DB }, 'Rivercut', 'White tees', 72), P.split(',').map(Number));
+  assert.equal(await knownPars({}, 'Rivercut', 'White', 72), null);
+  console.log('course library pars tests passed');
+}

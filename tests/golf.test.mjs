@@ -96,3 +96,21 @@ assert.match(g.cleanHoles(S.slice(0, 9), '', 40, 72).error, /all 18/);
 assert.equal(g.holeMark(3, 4), 'birdie'); assert.equal(g.holeMark(3, 5), 'eagle'); assert.equal(g.holeMark(4, 4), 'par');
 assert.equal(g.holeMark(5, 4), 'bogey'); assert.equal(g.holeMark(7, 5), 'double'); assert.equal(g.holeMark(4, null), '');
 console.log('hole-by-hole tests passed');
+
+// Course library from rounds: earliest entry wins, hole pars come from any round on those tees that has them.
+{
+  const { courseTeesFromRounds } = await import('../worker/src/golf.js');
+  const P = [4,3,4,4,5,3,5,4,4,5,4,4,4,4,3,4,3,5];
+  const rounds = [
+    { id: 3, date: '2026-10-20', course: 'Rivercut', tee: 'White', par: 72, rating10: 705, slope: 121, holes: { s: [], p: P } },
+    { id: 1, date: '2026-10-01', course: 'Rivercut Golf Course (Rivercut)', tee: 'white tees', par: 72, rating10: 701, slope: 120, holes: null },
+    { id: 2, date: '2026-10-10', course: 'Rivercut', tee: 'Blue', par: 72, rating10: 720, slope: 130, holes: null },
+  ];
+  const lib = courseTeesFromRounds(rounds);
+  assert.equal(lib.length, 2);
+  const white = lib.find((x) => /white/i.test(x.tee));
+  assert.deepEqual([white.course, white.rating10, white.slope], ['Rivercut Golf Course (Rivercut)', 701, 120]); // first entry wins
+  assert.deepEqual(white.pars, P);                                                                              // pars added from a later round
+  assert.equal(lib.find((x) => x.tee === 'Blue').pars, null);
+  console.log('course library tests passed');
+}

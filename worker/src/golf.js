@@ -157,6 +157,21 @@ export function courseKey(name) {
 }
 export const teeKey = (tee) => String(tee ?? '').toLowerCase().replace(/\btees?\b/g, '').replace(/[^a-z0-9]+/g, '');
 
+// The course library, worked out from rounds (API shape, any order). One entry per course + tees; the earliest
+// round's par/rating/slope are kept (first entry wins), and hole pars come from any round on those tees that has them.
+// Used by the Worker to back-fill its course_tees table, and by the app as a fallback and in preview mode.
+export function courseTeesFromRounds(rounds) {
+  const out = new Map();
+  const oldestFirst = [...rounds].sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.id || 0) - (b.id || 0));
+  for (const r of oldestFirst) {
+    const key = `${courseKey(r.course)}|${teeKey(r.tee)}`;
+    let t = out.get(key);
+    if (!t) { t = { course: r.course, tee: r.tee || '', par: r.par, rating10: r.rating10, slope: r.slope, pars: null }; out.set(key, t); }
+    if (!t.pars && r.holes?.p && r.par === t.par) t.pars = r.holes.p;
+  }
+  return [...out.values()];
+}
+
 export const fmtIndex = (index10) => {
   if (index10 == null) return '–';
   return index10 < 0 ? `+${(-index10 / 10).toFixed(1)}` : (index10 / 10).toFixed(1);
