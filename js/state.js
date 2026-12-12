@@ -283,13 +283,13 @@ export async function cancelChallenge(id) {
 
 // image: base64 JPEG without the data: prefix. Puts the result in state.draft for the Post form.
 // target: 'post' (the Post form) or 'duel' (the open challenge score form).
-export async function scanScreenshot(image, mediaType = 'image/jpeg', target = 'post') {
+export async function scanScreenshot(image, mediaType = 'image/jpeg', target = 'post', crops = []) {
   if (!hasApi()) {
     // Preview mode has no server to read pictures, so show what a result looks like. Labelled as a sample.
     set({ draft: { target, sample: true, fields: { date: localDate(), course: 'Rancho Park', tee: 'White', par: '71', rating: '', slope: '', score: '85', note: '' } } });
     return get().draft;
   }
-  const res = await golfApi.scan({ pin: requirePin(), image, mediaType });
+  const res = await golfApi.scan({ pin: requirePin(), image, mediaType, crops });
   set({ draft: { target, fields: res.draft } });
   return get().draft;
 }

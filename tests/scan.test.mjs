@@ -119,3 +119,27 @@ console.log('hole-by-hole scan tests passed');
   assert.equal(o3.draft.score, '84'); assert.equal(o3.draft.holeScores, '');
   console.log('per-nine holes tests passed');
 }
+
+// Zoomed crops: the back nine is only read right on the crop. The front nine's printed total (40) and the
+// card total (84) tell the back nine it must add up to 44, and that hint shows up in the retry prompt.
+{
+  const Sn = S.split(',').map(Number), Pn = P.split(',').map(Number);
+  const first = '{"date":"2026-10-17","course":"Rivercut","tee":"White","par":"72","rating":"70.1","slope":"120","score":"84","holeScores":"","holePars":"","toPar":"","note":""}';
+  const prompts = [];
+  let main = true;
+  const env5 = { APP_PIN: '1', AI: { run: async (m, input) => {
+    if (main) { main = false; return { response: first }; }
+    const text = input.messages[1].content;
+    const half = /holes 10 to 18/.test(text) ? 1 : 0;
+    if (half) prompts.push(text);
+    const onCrop = input.image.includes('Q1JPUA');
+    const sc = Sn.slice(half * 9, half * 9 + 9);
+    const sub = half ? 0 : 40;                       // the back nine's printed total isn't readable
+    if (half && !onCrop) sc[2] += 1;                  // full picture: one digit wrong
+    return { response: JSON.stringify({ scores: sc, subtotal: sub || null, pars: Pn.slice(half * 9, half * 9 + 9) }) };
+  } } };
+  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD', crops: ['Q1JPUA=='] }), env5)).json();
+  assert.equal(out.draft.holeScores, S); assert.equal(out.draft.score, '84');
+  assert.ok(!/add up to/.test(prompts[0]) && /add up to 44/.test(prompts[1]), 'hint only on retries');
+  console.log('crops + expected-total tests passed');
+}
