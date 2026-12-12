@@ -161,12 +161,15 @@ async function readWithWorkersAi(env, image, mediaType, crops = []) {
   if (!draft.holeScores || (draft.score && have !== Number(draft.score))) {
     try {
       // Front nine first; its printed total then tells the back nine what it has to add up to.
-      const a = await readNine(env, [image, ...crops], mediaType, 1, 0);
+      const imgs = [image, ...crops];
+      const a = await readNine(env, imgs, mediaType, 1, 0);
       const outSum = a?.verified ? a.s.reduce((x, y) => x + y, 0) : 0;
       const hint = outSum && draft.score && Number(draft.score) > outSum ? Number(draft.score) - outSum : 0;
-      const b = await readNine(env, [image, ...crops], mediaType, 2, hint);
+      const b = await readNine(env, imgs, mediaType, 2, hint);
       if (a && b) {
-        draft = cleanDraft({ ...draft, holeScores: [...a.s, ...b.s].join(','), holePars: a.p && b.p ? [...a.p, ...b.p].join(',') : draft.holePars });
+        // Pars are a separate job (reading shapes, not digits) so they can't muddle the scores.
+        const [pa, pb] = await Promise.all([readPars(env, a, mediaType, 1), readPars(env, b, mediaType, 2)]);
+        draft = cleanDraft({ ...draft, holeScores: [...a.s, ...b.s].join(','), holePars: pa && pb ? [...pa, ...pb].join(',') : draft.holePars });
       }
     } catch (err) { console.error('workers-ai holes', String(err?.message || err).slice(0, 200)); }
   }
@@ -204,28 +207,64 @@ async function readNine(env, images, mediaType, half, expect) {
     if (!sc) continue;
     const total = sc.reduce((x, y) => x + y, 0);
     const sub = Number(o.subtotal);
-    const r = { s: sc, p: nums(o.pars, 3, 6) };
+    const r = { s: sc, img };
     if ((Number.isFinite(sub) && total === sub) || (expect && total === expect)) return { ...r, verified: true };
     reads.push(r);
   }
   if (!reads.length) return null;
-  const vote = (key) => {
-    const rows = reads.map((r) => r[key]).filter(Boolean);
-    if (!rows.length) return null;
-    return [...Array(9).keys()].map((i) => {
-      const n = new Map();
-      for (const row of rows) n.set(row[i], (n.get(row[i]) || 0) + 1);
-      return [...n.entries()].sort((x, y) => y[1] - x[1])[0][0]; // ties: earliest reading wins
+  const rows = reads.map((r) => r.s);
+  const voted = [...Array(9).keys()].map((i) => {
+    const n = new Map();
+    for (const row of rows) n.set(row[i], (n.get(row[i]) || 0) + 1);
+    return [...n.entries()].sort((x, y) => y[1] - x[1])[0][0]; // ties: earliest reading wins
+  });
+  return { s: voted, img: reads[0].img, verified: false };
+}
+
+// Pars for one nine, from a Par row if the card has one, else from the marks around the scores
+// (circle = birdie, square = bogey ...). The model only names the SHAPE of each; the arithmetic is ours.
+// Returns 9 pars, or null. cleanDraft() still checks them against course par.
+const MARK_DELTA = { plain: 0, none: 0, circle: -1, 'double circle': -2, doublecircle: -2, square: 1, 'double square': 2, doublesquare: 2 };
+async function readPars(env, nine, mediaType, half) {
+  try {
+    const out = await env.AI.run(CF_MODEL, {
+      messages: [
+        { role: 'system', content: 'You read golf scorecards and reply with one JSON object only, no other text.' },
+        { role: 'user', content: MARKS_PROMPT(half, nine.s) },
+      ],
+      image: `data:${mediaType};base64,${nine.img}`,
+      max_tokens: 250,
+      temperature: 0,
     });
-  };
-  return { s: vote('s'), p: vote('p'), verified: false };
+    const raw = out?.response ?? out?.result?.response ?? '';
+    let o = {};
+    if (raw && typeof raw === 'object') o = raw;
+    else {
+      const m = String(raw).match(/\{[\s\S]*\}/);
+      try { o = m ? JSON.parse(m[0]) : {}; } catch { return null; }
+    }
+    const ok = (v) => Array.isArray(v) && v.length === 9;
+    if (ok(o.pars) && o.pars.every((x) => /^[3-6]$/.test(String(x)))) return o.pars.map(Number);
+    if (ok(o.marks)) {
+      const d = o.marks.map((x) => MARK_DELTA[String(x).toLowerCase().trim()]);
+      if (d.every((x) => x !== undefined)) {
+        const pars = nine.s.map((sc, i) => sc - d[i]);
+        if (pars.every((x) => x >= 3 && x <= 6)) return pars;
+      }
+    }
+  } catch (err) { console.error('workers-ai pars', String(err?.message || err).slice(0, 200)); }
+  return null;
 }
 
 const NINE_PROMPT = (half, expect) => `This golf scorecard shows the player's strokes hole by hole in two rows of 9. Read ONLY the row for holes ${half === 1 ? '1 to 9 (the front nine, labelled Out or F9)' : '10 to 18 (the back nine, labelled In or B9)'}, left to right.
-Reply with JSON: {"scores": [9 numbers], "subtotal": number, "pars": [9 numbers]}.
-- scores: the strokes on each of those 9 holes, in order. Each is a single digit or two.
-- subtotal: the ${half === 1 ? 'Out' : 'In'} total printed at the end of that row, or null.
-- pars: the par of each of those holes if a Par row is shown; otherwise work it out from the marks: plain number = par, circled = birdie (par is score + 1), double circle = eagle (score + 2), square = bogey (score - 1), double square = double bogey (score - 2). If unsure, use null.${expect ? `\nCheck: these 9 scores should add up to ${expect}. If yours don't, look again at each number, especially the ones in squares or circles.` : ''}`;
+Reply with JSON: {"scores": [9 numbers], "subtotal": number}.
+- scores: the number printed for each of those 9 holes, in order. Some numbers sit inside a circle or a square: ignore the shape and give the number itself, exactly as printed.
+- subtotal: the ${half === 1 ? 'Out' : 'In'} total printed at the end of that row, or null.${expect ? `\nCheck: these 9 scores should add up to ${expect}. If yours don't, look again at each number, especially the ones in squares or circles.` : ''}`;
+
+const MARKS_PROMPT = (half, scores) => `This golf scorecard shows the player's strokes in two rows of 9. Look ONLY at the row for holes ${half === 1 ? '1 to 9 (labelled Out or F9)' : '10 to 18 (labelled In or B9)'}. Its scores are ${scores.join(', ')}.
+Some numbers have a shape drawn around them. Reply with JSON: {"marks": [9 strings], "pars": [9 numbers] or null}.
+- marks: for each hole, left to right, the shape around its number: "plain" (no shape), "circle", "double circle", "square" or "double square".
+- pars: ONLY if the card prints a row of hole pars (usually labelled Par), those 9 numbers; otherwise null.`;
 
 const PROMPT = (today) => `This is a screenshot from a golf app (for example Garmin Golf, TheGrint or 18Birdies) or a photo of a scorecard. Pull out ONE 18-hole round played by the main player.
 
