@@ -85,6 +85,23 @@ assert.equal(d.holeScores, S);                                                  
 assert.equal(cleanDraft({ score: '84', holeScores: '3,3,5' }).holeScores, '');        // 9 numbers: ignored
 console.log('hole-by-hole scan tests passed');
 
+
+// The fake reader's answer to the "shapes around the numbers" question, derived from S and P above.
+const withMarks = (env) => {
+  const run = env.AI.run;
+  const Sn = S.split(',').map(Number), Pn = P.split(',').map(Number);
+  env.AI.run = async (m, input) => {
+    const text = input.messages[1].content;
+    if (/shape drawn around/.test(text)) {
+      const half = /holes 10 to 18/.test(text) ? 1 : 0;
+      const marks = Sn.slice(half * 9, half * 9 + 9).map((sc, i) => { const d = sc - Pn[half * 9 + i]; return d <= -2 ? 'double circle' : d === -1 ? 'circle' : d === 0 ? 'plain' : d === 1 ? 'square' : 'double square'; });
+      return { response: JSON.stringify({ marks, pars: null }) };
+    }
+    return run(m, input);
+  };
+  return env;
+};
+
 // Free model: first pass has no holes, so each nine is read on its own and checked against Out/In.
 {
   const Sn = S.split(',').map(Number), Pn = P.split(',').map(Number);
@@ -98,7 +115,7 @@ console.log('hole-by-hole scan tests passed');
     const n = seen[half]++;
     return { response: mk(half, n === 0) };            // first read of each nine is off by one; the retry is right
   } } };
-  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env2)).json();
+  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), withMarks(env2))).json();
   assert.equal(out.draft.holeScores, S); assert.equal(out.draft.holePars, P); assert.equal(out.draft.score, '84');
   assert.deepEqual(seen, { 0: 2, 1: 2 });
   // never matches the subtotal: majority per hole (2 of 3 reads agree), still returns holes
@@ -110,7 +127,7 @@ console.log('hole-by-hole scan tests passed');
     if (n === 0) sc[3] += 1;                              // one wrong read of 3; subtotal is also misprinted so it never matches
     return { response: JSON.stringify({ scores: sc, subtotal: 1, pars: null }) };
   } } };
-  const o4 = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env4)).json();
+  const o4 = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), withMarks(env4))).json();
   assert.equal(o4.draft.holeScores, S);
   // reader failing must not lose the rest
   let n = 0;
@@ -138,8 +155,43 @@ console.log('hole-by-hole scan tests passed');
     if (half && !onCrop) sc[2] += 1;                  // full picture: one digit wrong
     return { response: JSON.stringify({ scores: sc, subtotal: sub || null, pars: Pn.slice(half * 9, half * 9 + 9) }) };
   } } };
-  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD', crops: ['Q1JPUA=='] }), env5)).json();
+  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD', crops: ['Q1JPUA=='] }), withMarks(env5))).json();
   assert.equal(out.draft.holeScores, S); assert.equal(out.draft.score, '84');
   assert.ok(!/add up to/.test(prompts[0]) && /add up to 44/.test(prompts[1]), 'hint only on retries');
   console.log('crops + expected-total tests passed');
+}
+
+// Scores prompt never talks about pars/bogeys (the reader once swapped a squared score for its par);
+// wrong shapes only cost the pars, never the scores.
+{
+  const first = '{"date":"2026-10-17","course":"Rivercut","tee":"White","par":"72","rating":"70.1","slope":"120","score":"84","holeScores":"","holePars":"","toPar":"","note":""}';
+  const Sn = S.split(',').map(Number);
+  const seenScorePrompts = [];
+  let main = true;
+  const env6 = { APP_PIN: '1', AI: { run: async (m, input) => {
+    if (main) { main = false; return { response: first }; }
+    const text = input.messages[1].content;
+    const half = /holes 10 to 18/.test(text) ? 1 : 0;
+    if (/shape drawn around/.test(text)) return { response: JSON.stringify({ marks: Array(9).fill('square'), pars: null }) }; // all squares: pars won't add up to 72
+    seenScorePrompts.push(text);
+    const sc = Sn.slice(half * 9, half * 9 + 9);
+    return { response: JSON.stringify({ scores: sc, subtotal: sc.reduce((a, b) => a + b, 0) }) };
+  } } };
+  const out = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env6)).json();
+  assert.equal(out.draft.holeScores, S); assert.equal(out.draft.holePars, '');
+  assert.ok(seenScorePrompts.length === 2 && seenScorePrompts.every((x) => !/bogey|par\b/i.test(x)));
+  // a printed Par row beats marks
+  let main2 = true;
+  const Pn = P.split(',').map(Number);
+  const env7 = { APP_PIN: '1', AI: { run: async (m, input) => {
+    if (main2) { main2 = false; return { response: first }; }
+    const text = input.messages[1].content;
+    const half = /holes 10 to 18/.test(text) ? 1 : 0;
+    if (/shape drawn around/.test(text)) return { response: JSON.stringify({ marks: null, pars: Pn.slice(half * 9, half * 9 + 9) }) };
+    const sc = Sn.slice(half * 9, half * 9 + 9);
+    return { response: JSON.stringify({ scores: sc, subtotal: sc.reduce((a, b) => a + b, 0) }) };
+  } } };
+  const o7 = await (await scanRoute('POST', '/api/scan', req({ pin: '1', image: 'QUJD' }), env7)).json();
+  assert.equal(o7.draft.holePars, P);
+  console.log('separate pars tests passed');
 }
